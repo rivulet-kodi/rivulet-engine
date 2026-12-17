@@ -4,18 +4,18 @@
 
 module github.com/rivulet-kodi/rivulet-engine
 
-go 1.27.4
+go 1.27.5
 
 require (
-	github.com/anacrolix/dht/v2 v2.24.1-0.20260924041734-a9c967f9d68b
+	github.com/anacrolix/dht/v2 v2.25.0
 	github.com/anacrolix/torrent v1.63.1-0.20261126234924-5548cc3e84b2
 	github.com/bodgit/sevenzip v1.6.5
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/daku10/go-lz-string v0.0.7
 	github.com/huin/goupnp v1.3.1
 	github.com/jlaffaye/ftp v0.2.4
 	github.com/nwaples/rardecode/v2 v2.4.6
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.16.0
 )
@@ -99,10 +99,10 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go4.org v0.0.0-20261028031214-ed6929a230fe // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp v0.0.0-20261124000051-d6646c509b6d // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	lukechampine.com/blake3 v1.5.3 // indirect
 	modernc.org/libc v1.82.14 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
