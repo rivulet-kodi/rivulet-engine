@@ -4,7 +4,7 @@
 
 module github.com/rivulet-kodi/rivulet-engine
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/anacrolix/dht/v2 v2.25.0
