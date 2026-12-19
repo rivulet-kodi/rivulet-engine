@@ -15,6 +15,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -589,6 +590,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "host not allowed"})
 		return
 	}
+	if !localTokenAllowed(s.cfg.LocalToken, r) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "local token required"})
+		return
+	}
 	hdr := w.Header()
 	if s.cfg.AllowAllOrigins || origin == "" {
 		hdr["Access-Control-Allow-Origin"] = corsAllowOrigin
@@ -622,6 +627,20 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.route(w, r)
+}
+
+// localTokenAllowed reports whether r carries RIVULET_LOCAL_TOKEN, in the
+// X-Rivulet-Token header or, for a URL handed to a player, ?token=. An empty
+// configured token disables the check.
+func localTokenAllowed(want string, r *http.Request) bool {
+	if want == "" {
+		return true
+	}
+	got := r.Header.Get("X-Rivulet-Token")
+	if got == "" {
+		got = r.URL.Query().Get("token")
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // splitEncodedPath splits the request path into segments like

@@ -42,6 +42,30 @@ func TestHostAllowed_RebindingBlocked(t *testing.T) {
 	}
 }
 
+func TestLocalTokenRequired(t *testing.T) {
+	h := newHandlerWithCfg(t, func(c *types.Config) { c.LocalToken = "session-secret" })
+	for _, tc := range []struct {
+		target, header string
+		want           int
+	}{
+		{"/heartbeat", "", http.StatusForbidden},
+		{"/heartbeat?token=wrong", "", http.StatusForbidden},
+		{"/heartbeat", "wrong", http.StatusForbidden},
+		{"/heartbeat?token=session-secret", "", http.StatusOK},
+		{"/heartbeat", "session-secret", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if tc.header != "" {
+			req.Header.Set("X-Rivulet-Token", tc.header)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s with header %q: status = %d, want %d", tc.target, tc.header, rec.Code, tc.want)
+		}
+	}
+}
+
 func TestHostAllowed_PublicURL(t *testing.T) {
 	h := newHandlerWithCfg(t, func(c *types.Config) { c.PublicURL = "https://stremio.example.org" })
 	req := httptest.NewRequest(http.MethodGet, "/heartbeat", nil)
@@ -138,3 +162,16 @@ func TestProxyHeaderFilters(t *testing.T) {
 }
 
 func blockedResp(n string) bool { return streamproxy.BlockedRespHeader(http.CanonicalHeaderKey(n)) }
+
+// A recording's input URL keeps its own query when the local token is added.
+func TestSelfMediaURLCarriesLocalToken(t *testing.T) {
+	s := &server{cfg: types.Config{HTTPPort: 11470, LocalToken: "a b"}}
+	for rel, want := range map[string]string{
+		"/proxy/x.m3u8":     "http://127.0.0.1:11470/proxy/x.m3u8?token=a+b",
+		"/proxy/x.m3u8?d=1": "http://127.0.0.1:11470/proxy/x.m3u8?d=1&token=a+b",
+	} {
+		if got := s.selfMediaURL(rel); got != want {
+			t.Errorf("selfMediaURL(%q) = %q, want %q", rel, got, want)
+		}
+	}
+}

@@ -135,6 +135,8 @@ func Run(ctx context.Context, cfg Config, logw io.Writer) error {
 		AppPath:             appPath,
 		CacheRoot:           cacheRoot,
 		MemoryCacheSize:     envInt64(lookup, "RIVULET_MEMORY_CACHE_SIZE", 0),                                                    // bytes; 0 = disabled (write pieces to disk)
+		HybridCacheSize:     envInt64(lookup, "RIVULET_HYBRID_CACHE_SIZE", 0),                                                    // bytes; 0 = disabled; bounded piece cache in one file
+		LocalToken:          getenv(lookup, "RIVULET_LOCAL_TOKEN", ""),                                                           // per-session loopback API/stream capability ("" = disabled)
 		StorageMmap:         strings.EqualFold(strings.TrimSpace(getenv(lookup, "TORRENT_STORAGE_DEFAULT_FILE_IO", "")), "mmap"), // default classic pread/pwrite; "mmap" opts in
 		ListenPort:          envInt(lookup, "BT_LISTEN_PORT", 0),
 		WebUI:               getenv(lookup, "WEB_UI_LOCATION", "https://web.stremio.com/"),
@@ -797,6 +799,10 @@ func hlsConfig(lookup Lookup) media.HLSConfig {
 		// Memory for the relay's header/index cache
 		// (RIVULET_HLS_RELAY_CACHE_BYTES); 0 = off.
 		RelayCacheBytes: relayCacheBytes,
+
+		// Per-session loopback capability for internal self-requests
+		// (RIVULET_LOCAL_TOKEN); "" = disabled.
+		LocalToken: getenv(lookup, "RIVULET_LOCAL_TOKEN", ""),
 	}
 }
 
