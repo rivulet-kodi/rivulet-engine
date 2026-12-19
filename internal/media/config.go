@@ -164,6 +164,11 @@ type HLSConfig struct {
 	// (RIVULET_HLS_RELAY_CACHE_BYTES). 0, the default, disables the
 	// cache. See relayCache.
 	RelayCacheBytes int64
+
+	// LocalToken, when set, is sent as X-Rivulet-Token on this server's own
+	// loopback self-requests (media relay, subtitle/hash fetches) so
+	// RIVULET_LOCAL_TOKEN does not break internal media probes and relays.
+	LocalToken string
 }
 
 // defaultPrepareConcurrency keeps preparation to one background transcode at

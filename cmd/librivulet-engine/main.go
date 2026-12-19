@@ -236,6 +236,7 @@ var osGetenvKeys = []string{
 	"RIVULET_ARCHIVE_LOCAL_ROOT",
 	"RIVULET_FTP_ALLOW_PRIVATE",
 	"LOCAL_FILES_DIR",
+	"RIVULET_MAX_ENGINES",
 }
 
 // applyOSEnv exports the os.Getenv-based keys present in m into the process

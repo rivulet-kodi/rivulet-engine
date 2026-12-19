@@ -165,6 +165,20 @@ func putPieceBuf(b []byte) {
 	}
 }
 
+// pieceBuf holds a resident piece's bytes: a pooled slice (ramBuf) or, when
+// the store is file-backed, a range of its cache file (fileBuf, piecefile.go).
+// Callers stay within the piece's length and hold memPiece.mu.
+type pieceBuf interface {
+	io.ReaderAt
+	io.WriterAt
+}
+
+// ramBuf is an in-RAM piece buffer drawn from memBufPool.
+type ramBuf []byte
+
+func (r ramBuf) ReadAt(b []byte, off int64) (int, error)  { return copy(b, r[off:]), nil }
+func (r ramBuf) WriteAt(b []byte, off int64) (int, error) { return copy(r[off:], b), nil }
+
 // writeToChunk is the scratch size memPiece.WriteTo copies through, so the
 // destination writer (a hasher) is never called with a piece lock held.
 const writeToChunk = 64 << 10
@@ -213,6 +227,10 @@ type memStorage struct {
 	// unit tests, which drive the backend without a live torrent.
 	refetch        func(ih metainfo.Hash, piece int) <-chan struct{}
 	refetchBackoff time.Duration
+
+	// file, when set, holds piece bytes in one cache file instead of RAM (see
+	// newFileBackedStorage). Its extents are guarded by mu.
+	file *pieceFile
 }
 
 var _ storage.ClientImplCloser = (*memStorage)(nil)
@@ -268,7 +286,7 @@ func (s *memStorage) Close() error {
 		mp.lruIdx = -1
 		mp.mu.Lock()
 		if mp.data != nil {
-			putPieceBuf(mp.data)
+			s.releaseBuf(mp.data)
 			mp.data = nil
 		}
 		mp.complete = false
@@ -276,6 +294,9 @@ func (s *memStorage) Close() error {
 	}
 	s.lru = nil
 	s.used = 0
+	if s.file != nil {
+		return s.file.close()
+	}
 	return nil
 }
 
@@ -297,7 +318,7 @@ func (s *memStorage) freeLocked(mp *memPiece) {
 	if mp.data != nil {
 		// Return buffer to pool; no zeroing needed — anacrolix writes all chunks
 		// before MarkComplete and ReadAt only serves resident complete data.
-		putPieceBuf(mp.data)
+		s.releaseBuf(mp.data)
 		s.used -= mp.length
 		mp.data = nil
 	}
@@ -309,11 +330,30 @@ func (s *memStorage) freeLocked(mp *memPiece) {
 // reserve accounts need bytes for a piece about to become resident, evicting
 // complete pieces first so the budget still holds afterwards (barring the
 // no-victim overage described in the file comment).
-func (s *memStorage) reserve(need int64) {
+func (s *memStorage) reserve(need int64) pieceBuf {
 	s.mu.Lock()
 	s.evictLocked(need, nil)
 	s.used += need
+	var buf pieceBuf
+	if s.file != nil {
+		buf = s.file.allocLocked(need, s.popOldestLocked, s.freeLocked)
+	}
 	s.mu.Unlock()
+	if buf == nil {
+		buf = ramBuf(getPieceBuf(need)) // pooled; no zeroing needed (all chunks written before MarkComplete)
+	}
+	return buf
+}
+
+// releaseBuf gives a freed piece's buffer back to the pool, or its extent back
+// to the cache file. Caller holds s.mu.
+func (s *memStorage) releaseBuf(b pieceBuf) {
+	switch b := b.(type) {
+	case ramBuf:
+		putPieceBuf(b)
+	case fileBuf:
+		s.file.releaseLocked(b)
+	}
 }
 
 // evictLocked frees COMPLETE pieces until used+need fits within capacity, or
@@ -692,8 +732,8 @@ type memPiece struct {
 	// completion transitions take it exclusively. Never held while acquiring
 	// allocMu or store.mu.
 	mu       sync.RWMutex
-	data     []byte // nil when not resident (never written or evicted)
-	complete bool   // hash-verified by anacrolix and still resident
+	data     pieceBuf // nil when not resident (never written or evicted)
+	complete bool     // hash-verified by anacrolix and still resident
 
 	// allocMu serialises the first write into a non-resident piece so racing
 	// chunk writers reserve the budget (and allocate the buffer) only once.
@@ -752,8 +792,7 @@ func (mp *memPiece) lockResident() {
 
 	// First write: make room for this piece, then allocate it resident. mp is
 	// not in the LRU (incomplete), so eviction cannot target it.
-	mp.store.reserve(mp.length)
-	buf := getPieceBuf(mp.length) // pooled; no zeroing needed (all chunks written before MarkComplete)
+	buf := mp.store.reserve(mp.length)
 	mp.mu.Lock()
 	// Only allocMu holders install a buffer and we hold it, so data is still
 	// nil here (an eviction or torrent close can only have cleared it).
@@ -771,9 +810,9 @@ func (mp *memPiece) WriteAt(b []byte, off int64) (int, error) {
 		return 0, io.EOF
 	}
 	mp.lockResident()
-	n := copy(mp.data[off:], b)
+	n, err := mp.data.WriteAt(b[:min(int64(len(b)), mp.length-off)], off)
 	mp.mu.Unlock()
-	return n, nil
+	return n, err
 }
 
 // ReadAt serves bytes from the resident buffer. It holds only this piece's read
@@ -788,8 +827,11 @@ func (mp *memPiece) ReadAt(b []byte, off int64) (int, error) {
 	// Fast path: resident bytes in range. This is the ONLY way ReadAt returns a
 	// non-zero count; every other outcome is a zero-byte "miss" handled below.
 	if mp.data != nil && off >= 0 && off < mp.length {
-		n := copy(b, mp.data[off:mp.length])
+		n, err := mp.data.ReadAt(b[:min(int64(len(b)), mp.length-off)], off)
 		mp.mu.RUnlock()
+		if err != nil {
+			return n, err // the cache file failed (I/O error): not a miss
+		}
 		// A tiny lag between the copy and the stamp is acceptable for eviction
 		// ordering.
 		s.stamp(mp)
@@ -880,8 +922,11 @@ func (mp *memPiece) WriteTo(w io.Writer) (int64, error) {
 			mp.mu.RUnlock()
 			return total, errPieceEvicted
 		}
-		n := copy(scratch, mp.data[total:mp.length])
+		n, err := mp.data.ReadAt(scratch[:min(int64(len(scratch)), mp.length-total)], total)
 		mp.mu.RUnlock()
+		if err != nil {
+			return total, err
+		}
 
 		wn, err := w.Write(scratch[:n])
 		total += int64(wn)

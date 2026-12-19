@@ -101,6 +101,7 @@ common ones:
 | `RIVULET_ALLOWED_ORIGINS` | built-in list | Extra browser `Origin`s allowed to call the API. |
 | `RIVULET_CACHE_ROOT` | `$APP_PATH` | Disk piece-cache directory (e.g. tmpfs or a USB drive instead of an SD card). |
 | `RIVULET_MEMORY_CACHE_SIZE` | `0` (disk) | RAM-only piece cache in bytes, for low-disk devices. |
+| `RIVULET_HYBRID_CACHE_SIZE` | `0` (off) | the same bounded cache kept in one file: capped disk use, backward seeks served from disk. |
 | `RIVULET_TORRENT_IDLE_TIMEOUT` | `300` | Seconds before an unused torrent is dropped. |
 | `RIVULET_HWACCEL` | auto | `0` forces software transcode, or pin `vaapi`, `nvenc`, … |
 | `RIVULET_ENABLE_DLNA` | off | Enable casting on `/casting`. |

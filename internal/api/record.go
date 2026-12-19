@@ -111,6 +111,19 @@ func (s *server) selfBase() string {
 	return fmt.Sprintf("http://127.0.0.1:%d", s.cfg.HTTPPort)
 }
 
+// selfMediaURL is this server's URL for rel, with RIVULET_LOCAL_TOKEN in the
+// query when it is on: ffmpeg reads it directly and sends no header.
+func (s *server) selfMediaURL(rel string) string {
+	if s.cfg.LocalToken == "" {
+		return s.selfBase() + rel
+	}
+	sep := "?"
+	if strings.Contains(rel, "?") {
+		sep = "&"
+	}
+	return s.selfBase() + rel + sep + "token=" + url.QueryEscape(s.cfg.LocalToken)
+}
+
 func dvrJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, code, v)
@@ -205,7 +218,7 @@ func (s *server) startRecording(w http.ResponseWriter, r *http.Request, src stre
 		}
 		return dvr.Recording{}, "", false, false
 	}
-	rec, err = s.dvr.Start(dvr.StartRequest{Name: name, Source: src.URL, Input: s.selfBase() + rel, Duration: dur})
+	rec, err = s.dvr.Start(dvr.StartRequest{Name: name, Source: src.URL, Input: s.selfMediaURL(rel), Duration: dur})
 	switch {
 	case err == nil:
 		return rec, rel, false, true
