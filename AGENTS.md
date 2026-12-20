@@ -63,6 +63,7 @@ Settings persist to `<APP_PATH>/server-settings.json` via atomic temp+rename.
 | `internal/netguard` | SSRF guard: private/loopback/cloud-metadata IP checks + a dialer `Control` hook (DNS-rebinding-safe), shared by the proxy, `/create`, and ftpstream |
 | `internal/settings` | `server-settings.json` store (atomic persist) |
 | `internal/logging` | `slog`-based structured logger (text/json, leveled, component-tagged) |
+| `internal/downloads` | resumable HTTP downloader behind `/{ipcKey}/downloader/*` (api/downloader.go): persisted index, Range resume, self-URL in-process transport |
 | `internal/archive` `internal/nzb` `internal/ftpstream` | format/protocol backends behind the matching api handlers |
 
 ## Development Commands

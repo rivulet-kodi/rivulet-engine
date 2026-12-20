@@ -89,7 +89,7 @@ uses them for its live-TV guide.
 
 Set `RIVULET_IPTV_EPG` to one or more XMLTV URLs (plain `.xml` or gzip, detected
 by content, not by name) to get now/next programmes. The model is Stremio's own
-(stremio-core 0.66), so the official apps and other live-TV add-ons interoperate:
+(stremio-core 0.71.2), so the official apps and other live-TV add-ons interoperate:
 
 - **Manifest** (version `0.2.0`) gets `behaviorHints.epgProvider: true` and, per
   playlist, a guide catalog `iptvN-guide` (type `tv`, name `<playlist name>

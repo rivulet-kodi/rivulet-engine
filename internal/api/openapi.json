@@ -44,6 +44,10 @@
       "name": "Settings"
     },
     {
+      "name": "Downloads",
+      "description": "stremio-core 0.71 downloader: `/{ipcKey}/downloader/*`"
+    },
+    {
       "name": "System"
     },
     {
@@ -2808,6 +2812,598 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenOrigin"
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/getAll": {
+      "get": {
+        "operationId": "downloaderGetAll",
+        "summary": "List downloads",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "stremio-core 0.71 `get_downloads`/`get_all_downloads`. Oldest first.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All downloads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Download"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/get": {
+      "get": {
+        "operationId": "downloaderGet",
+        "summary": "Get one download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "Used by core's `get_download_by_id`.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Download id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The download",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown download id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/add": {
+      "post": {
+        "operationId": "downloaderAdd",
+        "summary": "Start a download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "`POST` with `{url, package, assets[]}` (stremio-core 0.71). `GET ?url=` is the pre-0.71 form without package/assets. `url` must be http(s); this server's own URLs (torrent stream URLs) are fetched in-process, others go through the SSRF guard (a refused origin ends the download in status `error`). Browser (Origin-bearing) requests and loopback peers are accepted; Origin-less requests from other peers need `api_password`.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "required": false,
+            "description": "Legacy GET form only",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The created download (status `running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or `url`/asset not http(s)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDownloadRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "downloaderAddPost",
+        "summary": "Start a download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "`POST` with `{url, package, assets[]}` (stremio-core 0.71). `GET ?url=` is the pre-0.71 form without package/assets. `url` must be http(s); this server's own URLs (torrent stream URLs) are fetched in-process, others go through the SSRF guard (a refused origin ends the download in status `error`). Browser (Origin-bearing) requests and loopback peers are accepted; Origin-less requests from other peers need `api_password`.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "required": false,
+            "description": "Legacy GET form only",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The created download (status `running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or `url`/asset not http(s)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/pause": {
+      "get": {
+        "operationId": "downloaderPause",
+        "summary": "Pause a download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "Keeps the partial file; stremio-core sends `GET`.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Download id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{\"success\":true}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown download id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/resume": {
+      "get": {
+        "operationId": "downloaderResume",
+        "summary": "Resume a download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "Continues from the bytes on disk with a `Range` request (validated with `If-Range` when the origin sent an `ETag`/`Last-Modified`). Also retries a download in status `error`.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Download id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{\"success\":true}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown download id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/remove": {
+      "get": {
+        "operationId": "downloaderRemove",
+        "summary": "Remove a download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "Stops the transfer and deletes its files.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Download id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{\"success\":true}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown download id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/asset": {
+      "get": {
+        "operationId": "downloaderAsset",
+        "summary": "Fetch a download asset",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "Serves a finished asset (`meta` JSON, artwork, subtitles) by `key`.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Download id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "description": "Asset key, e.g. `meta`, `poster`, `subtitles-0`",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asset bytes",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown download or asset not finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{ipcKey}/downloader/stream": {
+      "get": {
+        "operationId": "downloaderStream",
+        "summary": "Play a finished download",
+        "tags": [
+          "Downloads"
+        ],
+        "description": "Serves the file with `Range` support.",
+        "parameters": [
+          {
+            "name": "ipcKey",
+            "in": "path",
+            "required": true,
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Download id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "external",
+            "in": "query",
+            "required": false,
+            "description": "Accepted and ignored (core sets it for external players)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media bytes",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial content"
+          },
+          "404": {
+            "description": "Unknown download id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Download not finished yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`ipcKey` does not match `RIVULET_IPC_KEY`, or the request was refused before routing (foreign Origin / cross-site / Host guard)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
           }
         }
       }
@@ -7108,7 +7704,7 @@
             }
           },
           "400": {
-            "description": "Body is not valid JSON / not an object / exceeds 64 KiB, or a validated key has the wrong type (e.g. `cacheSize must be null or a non-negative number`, `localAddonEnabled must be a boolean`)",
+            "description": "Body is not valid JSON / not an object / exceeds 64 KiB, or a validated key has the wrong type (e.g. `cacheSize must be null or a non-negative number`, `localAddonEnabled must be a boolean`), or `cacheRoot` differs from the running cache root (fixed at start via `RIVULET_CACHE_ROOT`; resending the current value is accepted)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10534,6 +11130,207 @@
         },
         "required": [
           "availableHardwareAccelerations"
+        ]
+      },
+      "SuccessResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "success"
+        ]
+      },
+      "DownloadAsset": {
+        "type": "object",
+        "description": "status `pending`/`finished`/`error`; any other value makes stremio-core skip the entry",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "finished",
+              "error"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "status"
+        ]
+      },
+      "DownloadSubtitle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "lang",
+          "url",
+          "label"
+        ]
+      },
+      "Download": {
+        "type": "object",
+        "description": "Union of stremio-core's `Download` and `DownloadInfo`. `progress` is a percentage 0..100, `total` is 0 while unknown, `createdAt` is epoch milliseconds, `speed` is bytes per second.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "paused",
+              "finished",
+              "error"
+            ]
+          },
+          "progress": {
+            "type": "number"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "downloaded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "speed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "package": {
+            "type": "object",
+            "description": "The `package` of the add request, echoed verbatim",
+            "additionalProperties": true
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadAsset"
+            }
+          },
+          "subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadSubtitle"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "status",
+          "progress",
+          "total",
+          "downloaded",
+          "speed",
+          "error",
+          "fileName",
+          "createdAt",
+          "assets"
+        ]
+      },
+      "AddDownloadAsset": {
+        "type": "object",
+        "description": "Exactly one of `url` (fetched by the server) or `content` (inline JSON, e.g. the `meta` asset)",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "url": {
+            "type": "string"
+          },
+          "content": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "lang": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "AddDownloadRequest": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "package": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddDownloadAsset"
+            }
+          }
+        },
+        "required": [
+          "url"
         ]
       },
       "ErrorJSON": {

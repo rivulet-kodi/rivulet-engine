@@ -17,6 +17,7 @@ Streaming flow: `EnsureEngine(ih)` adds the torrent, `Ready(ctx)` waits for meta
 | `internal/engine` | anacrolix client, readers, stats, trackers, cache eviction |
 | `internal/api` | enginefs routes, streaming, proxy, casting, local-addon, youtube, archive/nzb/ftp |
 | `internal/streamproxy` | `/proxy` HLS/DASH rewrite, DRM decrypt, signed URLs, segment cache |
+| `internal/downloads` | persistent resumable downloader behind `/{ipcKey}/downloader/*` (stremio-core 0.71): index, workers, assets |
 | `internal/dvr` | DVR recorder: ffmpeg stream-copy supervisor, recording store, retention |
 | `internal/netguard` | SSRF guard: private/loopback/cloud-metadata checks + dial-time `Control` hook, shared by the proxy, archive/nzb/ftp fetches, and the media relay |
 | `internal/settings` | settings store (`server-settings.json`) |

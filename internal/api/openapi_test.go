@@ -196,7 +196,7 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 	// Segments route() handles through a parameter rather than a case label.
 	// infoHash-scoped routes and subtitles.<ext> have templated spec paths, and
 	// "/" (the landing redirect) is handled before the switch.
-	templated := map[string]bool{"": true, "{infoHash}": true, "{archiveType}": true, "subtitles.{ext}": true}
+	templated := map[string]bool{"": true, "{infoHash}": true, "{archiveType}": true, "{ipcKey}": true, "subtitles.{ext}": true}
 	// Served but intentionally not described: the spec itself (the reference
 	// page lives under the DVR-shared "api" segment, which the spec documents
 	// through /api/recordings).

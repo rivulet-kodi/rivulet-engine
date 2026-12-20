@@ -118,7 +118,7 @@ loopback, link-local, and ULA destinations are blocked as well.
 | `RIVULET_PROXY_IP_ACL` | _(unset)_ | Comma-separated CIDR allowlist. Unset = allow all. |
 | `RIVULET_PROXY_PREBUFFER` | `3` | Number of upcoming segments to prefetch. `0` disables. |
 | `RIVULET_PROXY_SEG_CACHE_TTL` | `300` | Segment cache TTL in seconds. `0` disables caching. |
-| `RIVULET_PROXY_PUBLIC_URL` | _(derive)_ | External base URL written into rewritten manifests. Unset = derived from the request; `X-Forwarded-Proto`/`Host` are honoured only from a loopback/private peer (a reverse proxy). |
+| `RIVULET_PROXY_PUBLIC_URL` | _(derive)_ | External base URL written into rewritten manifests. Unset = derived from the request; `X-Forwarded-Proto`/`Host`/`Prefix` are honoured only from a loopback/trusted peer (a reverse proxy). |
 | `RIVULET_PROXY_UPSTREAM` | _(unset)_ | Global outbound upstream proxy for all stream-proxy fetches. Overridden per-request by the `proxy` query param. Supported schemes: `socks5`, `socks5h`, `http`, `https`. Example: `socks5://user:pass@proxy.example:1080`. |
 
 `RIVULET_PROXY_PUBLIC_URL` matters behind a reverse proxy or on a hosted
