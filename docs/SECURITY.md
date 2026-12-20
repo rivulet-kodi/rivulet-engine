@@ -12,6 +12,16 @@ can reach the port as fully trusted. **Recommended:** set
 any globally routable IPv6 address, to an unauthenticated API. Do not expose
 `:11470`/`:12470` to untrusted networks.
 
+An app that embeds the engine on a shared device (an Android app running the
+library) can close the port to other apps on that device too: set
+`RIVULET_LOCAL_TOKEN` to a random per-session secret and every request must
+carry it, in the `X-Rivulet-Token` header or, for a URL handed to a player,
+`?rivulet_token=`; anything else gets `403`. HLS playlists and proxied streams
+link to URLs without the query token, so those need a player that sends the
+header. The server's own requests to itself (media relay, subtitle and hash
+fetches, recordings) carry it automatically, and its values are redacted from
+access logs. Unset, nothing changes.
+
 Any website open in the user's browser can reach `http://127.0.0.1:11470`
 directly (ordinary same-origin-policy behavior — the browser allows the
 request, it just can't read a cross-origin response without CORS). To stop an

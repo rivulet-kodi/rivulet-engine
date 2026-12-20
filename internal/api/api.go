@@ -15,6 +15,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -520,7 +521,7 @@ func setActiveContentGuards(h http.Header) {
 // access log: lz carries reversible lz-string payloads holding URLs with
 // embedded ftp/nntp/http credentials; the rest are common secret-bearing names.
 var sensitiveQueryKeys = map[string]struct{}{
-	"lz": {}, "apikey": {}, "api_key": {}, "authkey": {}, "token": {},
+	"lz": {}, "apikey": {}, "api_key": {}, "authkey": {}, "token": {}, "rivulet_token": {},
 	"access_token": {}, "password": {}, "api_password": {}, "pass": {}, "key": {}, "auth": {},
 }
 
@@ -641,12 +642,17 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr["Access-Control-Expose-Headers"] = corsExposeHeaders
 	if r.Method == http.MethodOptions {
 		hdr.Set("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-		hdr.Set("Access-Control-Allow-Headers", "Range, Content-Type, Accept, Authorization")
+		hdr.Set("Access-Control-Allow-Headers", "Range, Content-Type, Accept, Authorization, X-Rivulet-Token")
 		hdr.Set("Access-Control-Max-Age", "1728000")
 		if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
 			hdr.Set("Access-Control-Allow-Private-Network", "true")
 		}
 		w.WriteHeader(http.StatusOK)
+		return
+	}
+	// After the preflight: a browser never sends custom headers on OPTIONS.
+	if !localTokenAllowed(s.cfg.LocalToken, r) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "local token required"})
 		return
 	}
 	if s.logReq {
@@ -664,6 +670,20 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.route(w, r)
+}
+
+// localTokenAllowed reports whether r carries RIVULET_LOCAL_TOKEN, in the
+// X-Rivulet-Token header or, for a URL handed to a player, ?rivulet_token=
+// (`token` is the stream proxy's own). An empty token disables the check.
+func localTokenAllowed(want string, r *http.Request) bool {
+	if want == "" {
+		return true
+	}
+	got := r.Header.Get("X-Rivulet-Token")
+	if got == "" {
+		got = r.URL.Query().Get("rivulet_token")
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // splitEncodedPath splits the request path into segments like

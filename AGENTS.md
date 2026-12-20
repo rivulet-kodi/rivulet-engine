@@ -14,7 +14,8 @@ closed-source streaming server (`server.js`), built on
 **enginefs HTTP API** that `stremio-web`/`stremio-core` expect on `:11470`
 (HTTPS `:12470`), so it can be pointed at instead of the official binary. It is a
 localhost-trust service with **no authentication** by design — any process
-that can reach the port is trusted. Browser-originated requests are an
+that can reach the port is trusted (an embedding app can opt into a
+per-session token, `RIVULET_LOCAL_TOKEN`, see `docs/SECURITY.md`). Browser-originated requests are an
 exception: state-changing routes and `/proxy` also check the request's
 `Origin` header against an allowlist (`RIVULET_ALLOWED_ORIGINS` + built-in
 Stremio web/localhost/self-IP defaults, see `docs/CONFIGURATION.md`) so an arbitrary page open
