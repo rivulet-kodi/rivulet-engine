@@ -141,7 +141,3 @@ func skipUnlessReserveFails(t *testing.T) {
 		t.Skip("this filesystem does not reserve space up front")
 	}
 }
-
-func TestPieceFileReserveFails(t *testing.T) {
-	skipUnlessReserveFails(t)
-}
