@@ -1612,6 +1612,16 @@ const (
 	maxReadahead            int64         = 64 << 20         // 64 MiB ceiling — deep buffer on fast swarms
 	readaheadAdjustInterval time.Duration = 3 * time.Second  // how often a live reader recomputes its window
 	startupReadTimeout      time.Duration = 90 * time.Second // bound the first read so a dead swarm errors instead of hanging
+
+	// streamStallLogAfter is how long one stream Read may block before it is
+	// logged (once, when it returns). Kodi gives up on an empty file cache
+	// after 10 s: CFileCache::Read waits WaitForData(1, 10s), and
+	// CCircularCache::WaitForData answers 0 rather than a timeout, so the
+	// read reports end of file and the player stops mid-file as if the video
+	// had ended. A read blocked this long is the engine side of exactly that,
+	// and the default log level used to show nothing while it happened. 8 s
+	// stays clear of Rivulet's pre-buffer reads, which give up after 5 s.
+	streamStallLogAfter time.Duration = 8 * time.Second
 )
 
 // readaheadFor returns the streaming readahead window for a measured download
@@ -1704,8 +1714,10 @@ func (p *pinnedReader) Read(b []byte) (int, error) {
 	// Fast path: once started, tr already holds the long-lived ctx (installed
 	// below on the first successful read), so reads block for the swarm
 	// instead of racing a deadline. Lock-free.
+	start := time.Now()
 	if p.started.Load() {
 		n, err := p.tr.Read(b)
+		p.noteStall(start, err)
 		p.noteRead(n)
 		return n, err
 	}
@@ -1716,6 +1728,9 @@ func (p *pinnedReader) Read(b []byte) (int, error) {
 	deadlineCtx, cancelDeadline := context.WithDeadline(p.ctx, p.deadline)
 	p.tr.SetContext(deadlineCtx)
 	n, err := p.tr.Read(b)
+	// A player's seek opens a new reader, so a seek or resume into pieces
+	// that are not downloaded yet stalls here, on the first read.
+	p.noteStall(start, err)
 	if n > 0 {
 		p.started.Store(true)
 		// Promote to the long-lived context BEFORE releasing the deadline
@@ -1727,6 +1742,25 @@ func (p *pinnedReader) Read(b []byte) (int, error) {
 	cancelDeadline()
 	p.noteRead(n)
 	return n, err
+}
+
+// noteStall logs a Read that began at start and blocked for at least
+// streamStallLogAfter (see there), with where in the file it waited. Called
+// before noteRead, so pos is still the offset the read asked for.
+func (p *pinnedReader) noteStall(start time.Time, err error) {
+	waited := time.Since(start)
+	if waited < streamStallLogAfter {
+		return
+	}
+	args := []any{"info_hash", p.e.infoHash, "file", p.idx, "offset", p.pos,
+		"waited", waited.Round(100 * time.Millisecond).String()}
+	if p.pieceLen > 0 {
+		args = append(args, "piece", (p.base+p.pos)/p.pieceLen)
+	}
+	if err != nil {
+		args = append(args, "err", err)
+	}
+	logging.For("engine").Warn("stream read stalled", args...)
 }
 
 // noteRead advances the stream offset past n bytes just read and reports the
