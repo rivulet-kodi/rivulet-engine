@@ -2859,6 +2859,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Downloader disabled (`RIVULET_IPC_KEY` not set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
           }
         }
       }
@@ -2904,7 +2914,7 @@
             }
           },
           "404": {
-            "description": "Unknown download id",
+            "description": "Unknown download id, or downloader disabled (`RIVULET_IPC_KEY` not set)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2985,6 +2995,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Downloader disabled (`RIVULET_IPC_KEY` not set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -3056,6 +3076,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Downloader disabled (`RIVULET_IPC_KEY` not set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorJSON"
+                }
+              }
+            }
           }
         }
       }
@@ -3101,7 +3131,7 @@
             }
           },
           "404": {
-            "description": "Unknown download id",
+            "description": "Unknown download id, or downloader disabled (`RIVULET_IPC_KEY` not set)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3164,7 +3194,7 @@
             }
           },
           "404": {
-            "description": "Unknown download id",
+            "description": "Unknown download id, or downloader disabled (`RIVULET_IPC_KEY` not set)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3227,7 +3257,7 @@
             }
           },
           "404": {
-            "description": "Unknown download id",
+            "description": "Unknown download id, or downloader disabled (`RIVULET_IPC_KEY` not set)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3376,7 +3406,7 @@
             "description": "Partial content"
           },
           "404": {
-            "description": "Unknown download id",
+            "description": "Unknown download id, or downloader disabled (`RIVULET_IPC_KEY` not set)",
             "content": {
               "application/json": {
                 "schema": {
