@@ -2829,7 +2829,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -2876,7 +2876,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -2939,7 +2939,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -3010,7 +3010,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -3073,7 +3073,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -3136,7 +3136,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -3199,7 +3199,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -3262,7 +3262,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -3335,7 +3335,7 @@
             "name": "ipcKey",
             "in": "path",
             "required": true,
-            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). With `RIVULET_IPC_KEY` set only that value is accepted (otherwise `403`); unset, any non-empty value is.",
+            "description": "Shared secret path segment the shell gives stremio-core (`SetIpcKey`). Only the value of `RIVULET_IPC_KEY` is accepted (otherwise `403`); with it unset the downloader is disabled and every route answers `404`.",
             "schema": {
               "type": "string",
               "minLength": 1

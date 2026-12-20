@@ -37,7 +37,7 @@ type Config struct {
 	// LocalFilesPublicURL, which must be opted into explicitly).
 	PublicURL string
 	// IPCKey is RIVULET_IPC_KEY, the secret path segment of the
-	// /{ipcKey}/downloader/* API. "" accepts any non-empty key (see
+	// /{ipcKey}/downloader/* API. "" disables the downloader (see
 	// docs/CONFIGURATION.md).
 	IPCKey      string
 	Version     string // value reported as settings.serverVersion

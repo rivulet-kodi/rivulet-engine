@@ -55,23 +55,24 @@ func (s *server) downloader() (*downloads.Manager, error) {
 	return s.dl, s.dlErr
 }
 
-// ipcKeyOK validates the {ipcKey} path segment. The key is a shared secret
-// the shell provides to core (SetIpcKey); with RIVULET_IPC_KEY set only that
-// value is accepted (constant-time compare). Unset, any non-empty key is
-// accepted: the Origin/Host/cross-site guards and the loopback-or-browser
-// write guard below still apply, so the surface matches /create and /proxy,
-// and a stock stremio-web without a shell-provided key keeps working.
+// ipcKeyOK validates the {ipcKey} path segment against RIVULET_IPC_KEY, the
+// shared secret the shell provides to core (SetIpcKey), in constant time.
+// Callers have already refused the request when no key is configured.
 func (s *server) ipcKeyOK(key string) bool {
-	if key == "" {
-		return false
-	}
-	if s.cfg.IPCKey == "" {
-		return true
-	}
-	return subtle.ConstantTimeCompare([]byte(key), []byte(s.cfg.IPCKey)) == 1
+	return key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(s.cfg.IPCKey)) == 1
 }
 
+// handleDownloader serves /{ipcKey}/downloader/*. The downloader is off
+// until RIVULET_IPC_KEY is set: it writes arbitrary remote files to disk, so
+// it must not be reachable by any local process that can guess a path. With
+// no key every route answers 404, as if the API did not exist (core then
+// shows downloads as unavailable), and the manager is never opened, so
+// downloads left from an earlier keyed run do not resume.
 func (s *server) handleDownloader(w http.ResponseWriter, r *http.Request, seg []string) {
+	if s.cfg.IPCKey == "" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "downloader disabled: RIVULET_IPC_KEY is not set"})
+		return
+	}
 	key, err := url.PathUnescape(seg[0])
 	if err != nil || !s.ipcKeyOK(key) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "invalid ipc key"})
