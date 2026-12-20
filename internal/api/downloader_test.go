@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,7 +73,7 @@ func newDLOrigin(t *testing.T, size int) *dlOrigin {
 
 func dlHandler(t *testing.T, cacheRoot string, mutate func(*types.Config)) http.Handler {
 	t.Helper()
-	cfg := types.Config{HTTPPort: 11470, CacheRoot: cacheRoot, AppPath: cacheRoot}
+	cfg := types.Config{HTTPPort: 11470, CacheRoot: cacheRoot, AppPath: cacheRoot, IPCKey: "k"}
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -130,8 +132,8 @@ func dlWait(t *testing.T, h http.Handler, key, id string, ok func(types.Download
 // assets, remove.
 func TestDownloaderLifecycle(t *testing.T) {
 	o := newDLOrigin(t, 512<<10)
-	h := dlHandler(t, t.TempDir(), nil)
 	const key = "k3y"
+	h := dlHandler(t, t.TempDir(), func(c *types.Config) { c.IPCKey = key })
 
 	rec := dlDo(t, h, http.MethodPost, "/"+key+"/downloader/add", map[string]any{
 		"url":     o.URL + "/movie.mkv",
@@ -299,9 +301,27 @@ func TestDownloaderIPCKey(t *testing.T) {
 	}
 	// A 40-hex key is still a key, not an info hash.
 	hex40 := strings.Repeat("ab", 20)
-	h2 := dlHandler(t, root, nil)
+	h2 := dlHandler(t, root, func(c *types.Config) { c.IPCKey = hex40 })
 	if rec := dlDo(t, h2, http.MethodGet, "/"+hex40+"/downloader/getAll", nil); rec.Code != http.StatusOK {
-		t.Errorf("hex key without RIVULET_IPC_KEY = %d; want 200", rec.Code)
+		t.Errorf("hex key = %d; want 200", rec.Code)
+	}
+}
+
+// TestDownloaderDisabledWithoutKey: with RIVULET_IPC_KEY unset every route
+// is 404 and nothing is created under the cache root.
+func TestDownloaderDisabledWithoutKey(t *testing.T) {
+	root := t.TempDir()
+	h := dlHandler(t, root, func(c *types.Config) { c.IPCKey = "" })
+	for _, p := range []string{"/k/downloader/getAll", "/anything/downloader/stream?id=x", "/k/downloader/remove?id=x"} {
+		if rec := dlDo(t, h, http.MethodGet, p, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d; want 404", p, rec.Code)
+		}
+	}
+	if rec := dlDo(t, h, http.MethodPost, "/k/downloader/add", map[string]any{"url": "http://x.invalid/a.mkv"}); rec.Code != http.StatusNotFound {
+		t.Errorf("add = %d; want 404", rec.Code)
+	}
+	if _, err := os.Stat(filepath.Join(root, "downloads")); !os.IsNotExist(err) {
+		t.Errorf("downloads dir created while disabled: %v", err)
 	}
 }
 
