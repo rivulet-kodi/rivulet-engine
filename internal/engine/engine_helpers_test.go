@@ -144,3 +144,33 @@ func TestEvictBudgetZero(t *testing.T) {
 		t.Error("evict: expected 0 engines after no-op calls")
 	}
 }
+
+// When the cache file's space cannot be reserved, the manager streams from RAM
+// (MemoryCacheSize) instead of failing to start; with no RAM budget it fails.
+func TestPieceFileFallsBackToRAM(t *testing.T) {
+	skipUnlessReserveFails(t)
+	base := types.Config{
+		AppPath:           t.TempDir(),
+		CacheRoot:         t.TempDir(),
+		Version:           "test",
+		DisableTrackers:   true,
+		DisableWebtorrent: true,
+		HybridCacheSize:   1 << 60, // no disk can reserve this
+	}
+
+	withRAM := base
+	withRAM.MemoryCacheSize = 1 << 20
+	em, err := New(withRAM)
+	if err != nil {
+		t.Fatalf("New with RAM fallback: %v", err)
+	}
+	if m := em.(*manager); m.mem == nil || m.mem.file != nil {
+		t.Error("want the in-RAM cache after the cache file failed")
+	}
+	_ = em.Close()
+
+	if em, err := New(base); err == nil {
+		_ = em.Close()
+		t.Fatal("New without a fallback succeeded; want the reservation error")
+	}
+}

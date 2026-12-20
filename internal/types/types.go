@@ -22,6 +22,7 @@ type Config struct {
 	AppPath         string // application/cache root, e.g. ~/.rivulet-engine
 	CacheRoot       string // torrent piece cache root (defaults to AppPath)
 	MemoryCacheSize int64  // opt-in in-RAM piece cache budget in bytes; 0 = disabled (write pieces to disk)
+	HybridCacheSize int64  // opt-in bounded piece cache kept in one file under CacheRoot, in bytes; wins over MemoryCacheSize, which becomes its fallback
 	// StorageMmap memory-maps torrent files in the disk piece cache instead of
 	// classic pread/pwrite (TORRENT_STORAGE_DEFAULT_FILE_IO=mmap). Off by
 	// default: mapped pages count as process RSS for the whole streamed file.
