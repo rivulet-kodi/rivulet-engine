@@ -213,6 +213,15 @@ func (m *Manager) load() error {
 		if !validID(r.ID) {
 			continue
 		}
+		// Asset names are always "asset-N" (see add); anything else in an
+		// edited index must never become a path under the download dir.
+		assets := r.Assets[:0]
+		for _, a := range r.Assets {
+			if validAssetFile(a.File) {
+				assets = append(assets, a)
+			}
+		}
+		r.Assets = assets
 		if r.Status != types.DownloadStatusFinished {
 			// The file on disk is the truth for a transfer that may have been
 			// killed between index writes.
@@ -229,13 +238,26 @@ func (m *Manager) load() error {
 	return nil
 }
 
+func validAssetFile(name string) bool {
+	n, ok := strings.CutPrefix(name, "asset-")
+	if !ok || n == "" || len(n) > 6 {
+		return false
+	}
+	for i := range len(n) {
+		if n[i] < '0' || n[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func validID(id string) bool {
 	if id == "" || len(id) > 64 {
 		return false
 	}
 	for i := range len(id) {
 		c := id[i]
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
 			return false
 		}
 	}

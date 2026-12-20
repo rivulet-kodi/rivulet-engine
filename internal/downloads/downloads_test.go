@@ -112,3 +112,27 @@ func TestAddRejectsBadInput(t *testing.T) {
 		t.Errorf("rejected adds left downloads behind: %+v", l)
 	}
 }
+
+func TestLoadDropsAssetsWithForeignFileNames(t *testing.T) {
+	dir := t.TempDir()
+	idx := `{"version":1,"downloads":[{"id":"abc","status":"finished","assets":[` +
+		`{"key":"ok","status":"finished","file":"asset-0"},` +
+		`{"key":"evil","status":"finished","file":"../../etc/passwd"},` +
+		`{"key":"abs","status":"finished","file":"/etc/passwd"}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "index.json"), []byte(idx), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Config{Dir: dir, Client: http.DefaultClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if f, _, err := m.Asset("abc", "ok"); err != nil || f != filepath.Join(dir, "abc", "asset-0") {
+		t.Fatalf("asset-0: %q %v", f, err)
+	}
+	for _, key := range []string{"evil", "abs"} {
+		if f, _, err := m.Asset("abc", key); err == nil {
+			t.Fatalf("%s resolved to %q", key, f)
+		}
+	}
+}

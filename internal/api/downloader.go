@@ -311,7 +311,7 @@ func (s *server) roundTripSelf(req *http.Request) (*http.Response, error) {
 	r2.Body = http.NoBody
 	r2.RequestURI = req.URL.RequestURI()
 	go func() {
-		defer pw.Close()
+		defer func() { _ = pw.Close() }() // PipeWriter.Close always returns nil
 		s.ServeHTTP(rw, r2)
 		rw.begin(http.StatusOK)
 	}()
