@@ -47,7 +47,10 @@ LABEL org.opencontainers.image.title="rivulet-engine" \
       org.opencontainers.image.source="https://github.com/rivulet-kodi/rivulet-engine" \
       org.opencontainers.image.licenses="MIT"
 
-RUN apk add --no-cache ffmpeg yt-dlp ca-certificates tzdata && \
+# `apk upgrade` pulls security fixes (busybox, openssl, ...) that Alpine ships
+# as package updates before it rebuilds the pinned base image.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ffmpeg yt-dlp ca-certificates tzdata && \
     adduser -D -u 1000 user
 
 COPY --from=build /out/rivulet-engine /usr/local/bin/rivulet-engine
