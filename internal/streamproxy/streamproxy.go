@@ -597,7 +597,7 @@ func (h *Handler) externalBase(r *http.Request) string {
 // scheme and host as the client sees them, honouring a TLS-terminated
 // connection (r.TLS), the headers set by a reverse proxy, or r.Host otherwise.
 //
-// X-Forwarded-Proto/Host are honoured only when the immediate peer is a trusted
+// X-Forwarded-Proto/Host/Prefix are honoured only when the immediate peer is a trusted
 // (loopback or private) proxy, like the rest of the proxy's forwarded handling,
 // so a public client cannot spoof the base. They are single-valued in practice
 // but may be comma-joined lists; only the first element is used, and the scheme
@@ -619,8 +619,47 @@ func ExternalBase(r *http.Request) string {
 		if fh := firstForwardedValue(r.Header.Get("X-Forwarded-Host")); validForwardedHost(fh) {
 			host = fh
 		}
+		return scheme + "://" + host + ForwardedPrefix(r)
 	}
 	return scheme + "://" + host
+}
+
+// ForwardedPrefix returns the path prefix a reverse proxy mounts this server
+// under (X-Forwarded-Prefix, e.g. "/stremio"), normalised to a leading slash
+// with no trailing slash, or "" when absent, invalid, or the peer is not a
+// trusted proxy. stremio-core keeps a base path of the streaming-server URL in
+// every request URL it builds (stremio-core c2eadcb2, join_path), so absolute
+// URLs this server hands back must carry the same prefix. Only the first
+// comma-separated element is used; values containing a query/fragment,
+// backslash, percent escape, empty or dot segments are rejected outright so a
+// proxy-supplied value can never turn a generated URL into another origin.
+func ForwardedPrefix(r *http.Request) string {
+	if !isTrustedProxy(peerIP(r)) {
+		return ""
+	}
+	p := firstForwardedValue(r.Header.Get("X-Forwarded-Prefix"))
+	if p == "" || len(p) > 512 || p[0] != '/' {
+		return ""
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
+		return ""
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return ""
+		}
+		for i := range len(seg) {
+			c := seg[i]
+			switch {
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+			case strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0:
+			default:
+				return ""
+			}
+		}
+	}
+	return p
 }
 
 // buildProxyURL constructs a proxy URL for the given destination.

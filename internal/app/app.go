@@ -139,6 +139,7 @@ func Run(ctx context.Context, cfg Config, logw io.Writer) error {
 		ListenPort:          envInt(lookup, "BT_LISTEN_PORT", 0),
 		WebUI:               getenv(lookup, "WEB_UI_LOCATION", "https://web.stremio.com/"),
 		PublicURL:           publicURL,
+		IPCKey:              strings.TrimSpace(getenv(lookup, "RIVULET_IPC_KEY", "")),
 		Version:             version,
 		TrackersMax:         envInt(lookup, "RIVULET_TRACKERS_MAX", 5),
 		ProxyPassword:       getenv(lookup, "RIVULET_PROXY_PASSWORD", ""),

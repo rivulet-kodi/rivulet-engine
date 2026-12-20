@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/rivulet-kodi/rivulet-engine/internal/types"
@@ -93,7 +94,7 @@ func TestLandingFallsBackToRequest(t *testing.T) {
 
 func TestBaseURLUsesPublicURL(t *testing.T) {
 	s := &server{cfg: types.Config{HTTPPort: 11470, PublicURL: "https://stremio.example.com"}}
-	if got := s.baseURL(); got != "https://stremio.example.com" {
+	if got := s.baseURL(nil); got != "https://stremio.example.com" {
 		t.Errorf("baseURL = %q; want %q", got, "https://stremio.example.com")
 	}
 }
@@ -137,5 +138,47 @@ func TestSettingsBaseURLUsesPublicURL(t *testing.T) {
 	}
 	if got := decodeJSON(t, rec.Body.Bytes())["baseUrl"]; got != "https://stremio.example.com" {
 		t.Errorf("/settings baseUrl = %v; want the public URL", got)
+	}
+}
+
+func prefixedReq(target, peer, prefix string) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.RemoteAddr = peer
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "media.example.com")
+	if prefix != "" {
+		req.Header.Set("X-Forwarded-Prefix", prefix)
+	}
+	return req
+}
+
+// TestPathPrefixInGeneratedURLs: behind a reverse proxy that mounts the server
+// under a path, the landing redirect and /settings baseUrl carry the prefix;
+// RIVULET_PUBLIC_URL (which may itself include one) wins verbatim.
+func TestPathPrefixInGeneratedURLs(t *testing.T) {
+	cfg := types.Config{WebUI: "https://web.stremio.com/", HTTPPort: 11470}
+	s := &server{cfg: cfg}
+
+	rec := httptest.NewRecorder()
+	s.handleLanding(rec, prefixedReq("/", "127.0.0.1:9", "/stremio"))
+	if want := landingWant(cfg.WebUI, "https://media.example.com/stremio"); rec.Header().Get("Location") != want {
+		t.Errorf("landing Location = %q; want %q", rec.Header().Get("Location"), want)
+	}
+
+	if got := s.baseURL(prefixedReq("/settings", "127.0.0.1:9", "/stremio/")); got != "https://media.example.com/stremio" {
+		t.Errorf("baseURL = %q; want prefixed proxy base", got)
+	}
+	if got := s.baseURL(prefixedReq("/settings", "203.0.113.5:9", "/stremio")); strings.Contains(got, "stremio") || strings.Contains(got, "media.example.com") {
+		t.Errorf("baseURL from a public peer honoured forwarded headers: %q", got)
+	}
+
+	pub := &server{cfg: types.Config{PublicURL: "https://stremio.example.com/sub", HTTPPort: 11470}}
+	if got := pub.baseURL(prefixedReq("/settings", "127.0.0.1:9", "/ignored")); got != "https://stremio.example.com/sub" {
+		t.Errorf("baseURL = %q; want PublicURL with its own prefix verbatim", got)
+	}
+	rec = httptest.NewRecorder()
+	(&server{cfg: types.Config{WebUI: cfg.WebUI, PublicURL: "https://stremio.example.com/sub"}}).handleLanding(rec, prefixedReq("/", "127.0.0.1:9", "/ignored"))
+	if want := landingWant(cfg.WebUI, "https://stremio.example.com/sub"); rec.Header().Get("Location") != want {
+		t.Errorf("landing with PublicURL prefix = %q; want %q", rec.Header().Get("Location"), want)
 	}
 }

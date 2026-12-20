@@ -513,3 +513,33 @@ func TestServeStreamWaitsForInflightPrefetch(t *testing.T) {
 		t.Errorf("upstream hits = %d, want 1 (client should reuse prefetch)", got)
 	}
 }
+
+// TestExternalBaseForwardedPrefix: X-Forwarded-Prefix from a trusted proxy is
+// appended to the external base (stremio-core keeps a base path in every URL it
+// joins, c2eadcb2); a public peer's header and malformed values are ignored.
+func TestExternalBaseForwardedPrefix(t *testing.T) {
+	cases := []struct {
+		name, peer, prefix, want string
+	}{
+		{"plain", "127.0.0.1:1", "/stremio", "http://internal:8080/stremio"},
+		{"trailing slash trimmed", "127.0.0.1:1", "/a/b/", "http://internal:8080/a/b"},
+		{"first of list", "127.0.0.1:1", "/a, /b", "http://internal:8080/a"},
+		{"root is no prefix", "127.0.0.1:1", "/", "http://internal:8080"},
+		{"public peer ignored", "203.0.113.9:1", "/stremio", "http://internal:8080"},
+		{"no leading slash", "127.0.0.1:1", "stremio", "http://internal:8080"},
+		{"scheme-relative", "127.0.0.1:1", "//evil.example", "http://internal:8080"},
+		{"dot segment", "127.0.0.1:1", "/a/../b", "http://internal:8080"},
+		{"query", "127.0.0.1:1", "/a?x=1", "http://internal:8080"},
+		{"backslash", "127.0.0.1:1", `/a\b`, "http://internal:8080"},
+		{"escape", "127.0.0.1:1", "/a%2fb", "http://internal:8080"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := extBaseReq(c.peer, "", "")
+			r.Header.Set("X-Forwarded-Prefix", c.prefix)
+			if got := ExternalBase(r); got != c.want {
+				t.Errorf("ExternalBase = %q; want %q", got, c.want)
+			}
+		})
+	}
+}

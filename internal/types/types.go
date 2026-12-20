@@ -35,7 +35,11 @@ type Config struct {
 	// interface, which are wrong when TLS terminates at an edge proxy. It is
 	// also the fallback for ProxyPublicURL when that is unset (but never for
 	// LocalFilesPublicURL, which must be opted into explicitly).
-	PublicURL   string
+	PublicURL string
+	// IPCKey is RIVULET_IPC_KEY, the secret path segment of the
+	// /{ipcKey}/downloader/* API. "" accepts any non-empty key (see
+	// docs/CONFIGURATION.md).
+	IPCKey      string
 	Version     string // value reported as settings.serverVersion
 	TrackersMax int    // max ranked UDP/HTTP trackers per torrent (RIVULET_TRACKERS_MAX; 0 = default)
 	// remote tracker list source (RIVULET_TRACKERS_URL); "" disables the remote

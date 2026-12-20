@@ -35,7 +35,7 @@
 // is returned as-is.
 //
 // The live-TV model (isLive previews, epgProvider guide catalogs, programme
-// videos) follows stremio-core 0.66.0; the XMLTV guide itself is in
+// videos) follows stremio-core 0.71.2; the XMLTV guide itself is in
 // iptv_epg.go.
 package api
 

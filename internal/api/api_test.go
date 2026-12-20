@@ -1231,9 +1231,9 @@ func TestHandlerPostSettingsValidation(t *testing.T) {
 
 func TestHandlerPostSettingsDropsReadOnlyKeys(t *testing.T) {
 	ss := &fakeSS{}
-	cfg := types.Config{HTTPPort: 11470}
+	cfg := types.Config{HTTPPort: 11470, CacheRoot: "/cache"}
 	h := New(newFakeEM(), ss, &fakeProber{}, cfg)
-	body := `{"appPath":"/evil","cacheRoot":"/evil","serverVersion":"9.9.9","cacheSize":1024}`
+	body := `{"appPath":"/evil","cacheRoot":"/cache","serverVersion":"9.9.9","cacheSize":1024}`
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("Content-Type", "application/json")
@@ -1249,6 +1249,28 @@ func TestHandlerPostSettingsDropsReadOnlyKeys(t *testing.T) {
 	}
 	if v := ss.Get("cacheSize"); v != 1024.0 {
 		t.Errorf("cacheSize = %v; want 1024", v)
+	}
+}
+
+// TestHandlerPostSettingsRejectsCacheRootChange: stremio-core's set_cache_root
+// needs a failure to surface when the root cannot move; a success body with an
+// unchanged root is the bug this guards.
+func TestHandlerPostSettingsRejectsCacheRootChange(t *testing.T) {
+	ss := &fakeSS{}
+	h := New(newFakeEM(), ss, &fakeProber{}, types.Config{HTTPPort: 11470, CacheRoot: "/cache"})
+	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(`{"cacheRoot":"/elsewhere","cacheSize":7}`))
+	req.RemoteAddr = "127.0.0.1:5555"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d; want 400", rec.Code)
+	}
+	m := decodeJSON(t, rec.Body.Bytes())
+	if _, ok := m["success"]; ok || !strings.Contains(m["error"].(string), "cacheRoot") {
+		t.Errorf("body = %v; want an error naming cacheRoot and no success", m)
+	}
+	if v := ss.Get("cacheSize"); v != nil {
+		t.Errorf("rejected patch must not be partially applied, cacheSize = %v", v)
 	}
 }
 

@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -39,6 +40,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/rivulet-kodi/rivulet-engine/internal/downloads"
 	"github.com/rivulet-kodi/rivulet-engine/internal/dvr"
 	"github.com/rivulet-kodi/rivulet-engine/internal/logging"
 	"github.com/rivulet-kodi/rivulet-engine/internal/netguard"
@@ -94,6 +96,12 @@ type server struct {
 	certReload  atomic.Pointer[func()]
 	proxyClient *http.Client
 	blobClient  *http.Client
+	// dlExt is the SSRF-guarded transport the downloader uses for foreign
+	// URLs; dl is created on first use (downloader.go).
+	dlExt  http.RoundTripper
+	dlOnce sync.Once
+	dl     *downloads.Manager
+	dlErr  error
 	// dvr is the opt-in recorder behind /record and /api/recordings (nil
 	// unless RIVULET_DVR_ENABLED; dvrInitErr says why when enabled but unusable).
 	dvr        *dvr.Manager
@@ -128,7 +136,18 @@ func New(em types.EngineManager, ss types.SettingsStore, prober types.MediaProbe
 			}).DialContext,
 		},
 	}
+	dlExt := &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout: 10 * time.Second,
+			Control: netguard.DialControl(blockPrivate),
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		DisableCompression:    true, // Range arithmetic is on wire bytes
+	}
 	s := &server{
+		dlExt:       dlExt,
 		em:          em,
 		ss:          ss,
 		prober:      prober,
@@ -302,6 +321,10 @@ func crossSiteBlocked(cfg types.Config, r *http.Request) bool {
 func sideEffectingRoute(r *http.Request) bool {
 	seg := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	first := seg[0]
+	if len(seg) >= 3 && seg[1] == "downloader" && !reservedFirstSegment(first) {
+		// stream/asset are <video>/<track>/<img> loads; the rest mutate or list.
+		return !downloaderMediaAction(seg[2])
+	}
 	if isInfoHash(first) {
 		return len(seg) >= 2 && (seg[1] == "create" || seg[1] == "remove")
 	}
@@ -327,11 +350,26 @@ func sideEffectingRoute(r *http.Request) bool {
 	return false
 }
 
+// reservedFirstSegment lists top-level routes whose sub-path is arbitrary
+// (proxied/extracted URLs, archive keys), so a "downloader" second segment
+// there is data, not the /{ipcKey}/downloader API.
+func reservedFirstSegment(first string) bool {
+	switch first {
+	case "proxy", "base64", "extractor", "hlsv2", "tracks", "zip", "rar", "7zip", "tar", "tgz",
+		"nzb", "ftp", "yt", "stream", "local-addon", "casting", "record", "api", "iptv", "torznab", "bitmagnet":
+		return true
+	}
+	return false
+}
+
 // mediaRoute reports whether the path is a playback route exempt from the
 // Host-header (DNS-rebinding) check.
 func mediaRoute(r *http.Request) bool {
 	seg := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	first := seg[0]
+	if len(seg) >= 3 && seg[1] == "downloader" && !reservedFirstSegment(first) {
+		return downloaderMediaAction(seg[2])
+	}
 	if isInfoHash(first) {
 		return len(seg) >= 2 && seg[1] != "create" && seg[1] != "remove"
 	}
@@ -494,6 +532,10 @@ var userinfoRe = regexp.MustCompile(`(?i)(://|%3A%2F%2F)[^/?&#\s]*?(?:@|%40)`)
 // embedded URL credentials replaced by "REDACTED", for the HTTP access log.
 func redactRequestURI(u *url.URL) string {
 	uri := u.RequestURI()
+	if i := strings.IndexByte(uri[1:], '/') + 1; i > 1 && strings.HasPrefix(uri[i:], "/downloader/") {
+		// /{ipcKey}/downloader/...: the first segment is the downloader secret.
+		uri = "/REDACTED" + uri[i:]
+	}
 	if i := strings.IndexByte(uri, '?'); i >= 0 && i+1 < len(uri) {
 		pairs := strings.Split(uri[i+1:], "&")
 		for j, p := range pairs {
@@ -660,6 +702,13 @@ func (s *server) route(w http.ResponseWriter, r *http.Request) {
 	first := path
 	if firstSep >= 0 {
 		first = path[:firstSep]
+	}
+
+	// /{ipcKey}/downloader/{action}: the first segment is an arbitrary key, so
+	// this must be matched before the infoHash and top-level dispatch.
+	if firstSep >= 0 && strings.HasPrefix(path[firstSep+1:], "downloader/") && !reservedFirstSegment(first) {
+		s.handleDownloader(w, r, strings.Split(path, "/"))
+		return
 	}
 
 	// infoHash-scoped routes: always need at least seg[1].
@@ -1381,6 +1430,35 @@ var settingsAllowedKeys = map[string]struct{}{
 // stremio-web round-trips the full GET /settings values object on save.
 var settingsReadOnlyKeys = []string{"appPath", "cacheRoot", "serverVersion"}
 
+// cacheRootConflict reports why a POST /settings carrying cacheRoot must be
+// refused, or "" when the patch may proceed. The cache root is fixed at start
+// (RIVULET_CACHE_ROOT): torrent storage is already open there, so a runtime
+// move cannot be honoured. stremio-core's set_cache_root (streaming_server.rs
+// ~750) posts {"cacheRoot": ...}, requires a {"success":true} body and then
+// re-reads /settings for the effective value, so answering success while
+// keeping the old root would show the user a change that never happened.
+// Anything else than an error status is therefore wrong for a different path;
+// the same path as the current root is a no-op that stremio-web's full-values
+// round-trip legitimately sends and stays accepted.
+func (s *server) cacheRootConflict(patch map[string]any) string {
+	v, ok := patch["cacheRoot"]
+	if !ok {
+		return ""
+	}
+	want, isStr := v.(string)
+	if !isStr {
+		return "cacheRoot must be a string"
+	}
+	cur := s.cfg.CacheRoot
+	if cur == "" {
+		cur = s.cfg.AppPath
+	}
+	if want == cur || (want != "" && cur != "" && filepath.Clean(want) == filepath.Clean(cur)) {
+		return ""
+	}
+	return "cacheRoot cannot be changed at runtime; it is " + cur + " (set RIVULET_CACHE_ROOT and restart)"
+}
+
 // settingsWriteAllowed refuses Origin-less POSTs from non-loopback peers
 // (a LAN/remote script, not a browser page) unless an api password is
 // configured and the request supplies it.
@@ -1494,6 +1572,10 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": msg})
 				return
 			}
+			if msg := s.cacheRootConflict(patch); msg != "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": msg})
+				return
+			}
 			for _, key := range settingsReadOnlyKeys {
 				delete(patch, key)
 			}
@@ -1515,7 +1597,7 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"options": s.ss.OptionsSchema(ifaces),
 		"values":  s.ss.Values(),
-		"baseUrl": s.baseURL(),
+		"baseUrl": s.baseURL(r),
 	})
 }
 
@@ -2027,9 +2109,18 @@ func computeInterfaces() []string {
 	return out
 }
 
-func (s *server) baseURL() string {
+// baseURL is the externally reachable base reported as /settings baseUrl.
+// RIVULET_PUBLIC_URL wins verbatim (it may carry a path prefix). Otherwise a
+// request relayed by a trusted proxy with X-Forwarded-Prefix is answered with
+// the proxy-visible base including that prefix (stremio-core keeps the prefix
+// in every URL it joins, c2eadcb2); everything else keeps the first local
+// IPv4 address.
+func (s *server) baseURL(r *http.Request) string {
 	if s.cfg.PublicURL != "" {
 		return s.cfg.PublicURL
+	}
+	if r != nil && streamproxy.ForwardedPrefix(r) != "" {
+		return streamproxy.ExternalBase(r)
 	}
 	for _, a := range availableInterfaces() {
 		if net.ParseIP(a) != nil && strings.Count(a, ":") == 0 { // first IPv4
