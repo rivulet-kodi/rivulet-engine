@@ -20,7 +20,9 @@ carry it, in the `X-Rivulet-Token` header or, for a URL handed to a player,
 link to URLs without the query token, so those need a player that sends the
 header. The server's own requests to itself (media relay, subtitle and hash
 fetches, recordings) carry it automatically, and its values are redacted from
-access logs. Unset, nothing changes.
+access logs and recording errors. While a recording runs, the token is in
+ffmpeg's command line, visible to processes that can read its `/proc` entry
+(on Android, other apps cannot). Unset, nothing changes.
 
 Any website open in the user's browser can reach `http://127.0.0.1:11470`
 directly (ordinary same-origin-policy behavior — the browser allows the

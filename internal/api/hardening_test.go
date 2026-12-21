@@ -54,7 +54,8 @@ func TestLocalTokenRequired(t *testing.T) {
 		{http.MethodGet, "/heartbeat", "wrong", http.StatusForbidden},
 		{http.MethodGet, "/heartbeat?rivulet_token=session-secret", "", http.StatusOK},
 		{http.MethodGet, "/heartbeat", "session-secret", http.StatusOK},
-		{http.MethodOptions, "/heartbeat", "", http.StatusOK}, // a preflight carries no custom header
+		{http.MethodGet, "/heartbeat?rivulet_token=session-secret", "wrong", http.StatusOK}, // either one matching
+		{http.MethodOptions, "/heartbeat", "", http.StatusOK},                               // a preflight carries no custom header
 	} {
 		req := httptest.NewRequest(tc.method, tc.target, nil)
 		if tc.header != "" {

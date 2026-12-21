@@ -674,16 +674,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // localTokenAllowed reports whether r carries RIVULET_LOCAL_TOKEN, in the
 // X-Rivulet-Token header or, for a URL handed to a player, ?rivulet_token=
-// (`token` is the stream proxy's own). An empty token disables the check.
+// (`token` is the stream proxy's own); either one matching is enough. An
+// empty token disables the check.
 func localTokenAllowed(want string, r *http.Request) bool {
 	if want == "" {
 		return true
 	}
-	got := r.Header.Get("X-Rivulet-Token")
-	if got == "" {
-		got = r.URL.Query().Get("rivulet_token")
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	match := func(got string) bool { return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 }
+	return match(r.Header.Get("X-Rivulet-Token")) || match(r.URL.Query().Get("rivulet_token"))
 }
 
 // splitEncodedPath splits the request path into segments like

@@ -330,7 +330,7 @@ func RedactURL(raw string) string {
 		if dk, err := url.QueryUnescape(k); err == nil {
 			k = dk
 		}
-		if k == "api_password" || k == "token" {
+		if k == "api_password" || k == "token" || k == "rivulet_token" {
 			continue
 		}
 		keep = append(keep, kv)
@@ -521,7 +521,7 @@ func (m *Manager) halt(e *entry, done <-chan error) error {
 
 // secretParam matches credentials that may appear in ffmpeg's diagnostics
 // (the loopback input URL carries api_password and h_* header overrides).
-var secretParam = regexp.MustCompile(`(?i)\b(api_password|token|h_[a-z0-9_%.-]+)=[^&\s"']+`)
+var secretParam = regexp.MustCompile(`(?i)\b(api_password|token|rivulet_token|h_[a-z0-9_%.-]+)=[^&\s"']+`)
 
 func failureMessage(err error, out string) string {
 	out = strings.TrimSpace(out)
