@@ -66,6 +66,16 @@ type Config struct {
 	// stream proxy may reach even when private destinations are blocked
 	// (RIVULET_PROXY_PRIVATE_ALLOW); cloud-metadata is never allowed.
 	ProxyPrivateAllow string
+	// ProxyAllowPrivate lets the stream proxy reach loopback/private
+	// destinations on a server with no password or IP ACL
+	// (RIVULET_PROXY_ALLOW_PRIVATE=1).
+	ProxyAllowPrivate bool
+	// TrustedProxies lists CIDRs or IPs whose X-Forwarded-* headers are
+	// honoured (RIVULET_TRUSTED_PROXIES, comma-separated).
+	TrustedProxies string
+	// AllowedHosts lists extra Host header values the DNS-rebinding guard
+	// accepts (RIVULET_ALLOWED_HOSTS, comma-separated).
+	AllowedHosts string
 
 	// Declarative /extractor definitions.
 	ExtractorsFile   string // local definitions file; "" = <AppPath>/extractors.json (RIVULET_EXTRACTORS_FILE)

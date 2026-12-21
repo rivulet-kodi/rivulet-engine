@@ -27,7 +27,7 @@ func (d *discardRW) Write(p []byte) (int, error) { return len(p), nil }
 func (d *discardRW) WriteHeader(int)             {}
 
 func benchHandler(engines ...*fakeEngine) http.Handler {
-	cfg := types.Config{HTTPPort: 11470, WebUI: "https://web.stremio.com/"}
+	cfg := types.Config{HTTPPort: 11470, WebUI: "https://web.stremio.com/", AllowedHosts: "example.com"}
 	return New(newFakeEM(engines...), &fakeSS{}, &fakeProber{}, cfg)
 }
 

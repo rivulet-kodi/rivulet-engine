@@ -76,6 +76,7 @@ func newSelfOriginServer(t *testing.T) *selfOriginServer {
 		CreateMetadataWait: 5 * time.Second,
 		AppPath:            t.TempDir(),
 		SelfURL:            base,
+		ProxyAllowPrivate:  true, // streamproxy may reach loopback; the relay's own guard is unaffected
 	}
 	h := New(s.em, &fakeSS{}, prober, cfg)
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,9 +183,6 @@ func TestCrossSiteMasterSelfArchiveCreateAllowed(t *testing.T) {
 // /removeAll and a private host named directly) are never requested.
 func TestCrossSiteMasterSelfProxyRelayed(t *testing.T) {
 	requireFFprobe(t)
-	// The proxy's destination is loopback here, so let streamproxy reach it;
-	// the relay's own guard is unaffected.
-	t.Setenv("RIVULET_PROXY_ALLOW_PRIVATE", "1")
 	s := newSelfOriginServer(t)
 
 	var private pathRecorder

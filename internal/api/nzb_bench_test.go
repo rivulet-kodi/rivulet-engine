@@ -34,6 +34,7 @@ func BenchmarkNzbStreamFirstByte(b *testing.B) {
 		b.Run(fmt.Sprintf("conns-%d", conns), func(b *testing.B) {
 			fx := newNzbBenchFixture(b, nseg, segSize, latency)
 			h := New(newFakeEM(), &fakeSS{}, &fakeProber{}, types.Config{
+				AllowedHosts:       "example.com",
 				HTTPPort:           11470,
 				WebUI:              "https://web.stremio.com/",
 				CreateMetadataWait: 90 * time.Second,

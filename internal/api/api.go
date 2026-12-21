@@ -114,7 +114,7 @@ func New(em types.EngineManager, ss types.SettingsStore, prober types.MediaProbe
 	// The signing secret is not part of this: it is auto-generated on every
 	// install, so counting it made RIVULET_PROXY_ALLOW_PRIVATE a no-op. Only
 	// a password or IP ACL signals that untrusted clients can reach the proxy.
-	blockPrivate := cfg.ProxyPassword != "" || cfg.ProxyIPACL != "" || !proxyAllowPrivate()
+	blockPrivate := cfg.ProxyPassword != "" || cfg.ProxyIPACL != "" || !cfg.ProxyAllowPrivate
 	privateAllow := parsePrivateAllow(cfg.ProxyPrivateAllow)
 	pc := &http.Client{
 		Transport: &http.Transport{
@@ -431,7 +431,7 @@ func hostAllowed(cfg types.Config, r *http.Request) bool {
 			return true
 		}
 	}
-	for _, e := range strings.Split(os.Getenv("RIVULET_ALLOWED_HOSTS"), ",") {
+	for _, e := range strings.Split(cfg.AllowedHosts, ",") {
 		if e = strings.ToLower(strings.TrimSpace(e)); e != "" && e == host {
 			return true
 		}
@@ -446,13 +446,6 @@ func remoteIP(r *http.Request) net.IP {
 		h = r.RemoteAddr
 	}
 	return net.ParseIP(h)
-}
-
-// proxyAllowPrivate reports RIVULET_PROXY_ALLOW_PRIVATE=1, which re-enables
-// proxying to loopback/private destinations on an unprotected server.
-func proxyAllowPrivate() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("RIVULET_PROXY_ALLOW_PRIVATE")))
-	return v == "1" || v == "true" || v == "yes"
 }
 
 // parsePrivateAllow parses RIVULET_PROXY_PRIVATE_ALLOW (IPs, CIDRs and
@@ -2275,9 +2268,9 @@ func buildStreamProxyConfig(cfg types.Config, client *http.Client, privateAllow 
 		PublicURL:        cfg.ProxyPublicURL,
 		Client:           client,
 		UpstreamProxy:    cfg.ProxyUpstream,
-		BlockPrivate:     !proxyAllowPrivate(),
+		BlockPrivate:     !cfg.ProxyAllowPrivate,
 		PrivateAllow:     privateAllow,
-		TrustedProxies:   parseTrustedProxies(os.Getenv("RIVULET_TRUSTED_PROXIES")),
+		TrustedProxies:   parseTrustedProxies(cfg.TrustedProxies),
 		AppPath:          cfg.AppPath,
 		ExtractorsFile:   cfg.ExtractorsFile,
 		ExtractorsURL:    cfg.ExtractorsURL,

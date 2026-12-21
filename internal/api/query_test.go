@@ -185,8 +185,5 @@ func TestHandlerTorznabStream_WithMockedEndpoint(t *testing.T) {
 // ─── buildCfg helper (a types.Config with sensible defaults for tests) ────────
 
 func buildCfg() types.Config {
-	return types.Config{
-		HTTPPort: 11470,
-		WebUI:    "https://web.stremio.com/",
-	}
+	return types.Config{HTTPPort: 11470, WebUI: "https://web.stremio.com/", AllowedHosts: "example.com"}
 }
