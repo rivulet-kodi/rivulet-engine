@@ -78,7 +78,7 @@ func TestPieceFileAllocFragmented(t *testing.T) {
 		t.Fatal(err)
 	}
 	pf := &pieceFile{f: f, free: []extent{{0, n}, {2 * n, n}}, end: 4 * n, budget: 4 * n} // [free][A][free][B]
-	victims := []*memPiece{{data: fileBuf{f, extent{n, n}}}, {data: fileBuf{f, extent{3 * n, n}}}}
+	victims := []*memPiece{{data: fileBuf{pf, extent{n, n}}}, {data: fileBuf{pf, extent{3 * n, n}}}}
 	pop := func() *memPiece {
 		if len(victims) == 0 {
 			return nil
@@ -99,6 +99,9 @@ func TestPieceFileAllocFragmented(t *testing.T) {
 	buf := bytes.Repeat([]byte{1}, n)
 	if _, err := grown.ReadAt(buf, n); err != nil || !bytes.Equal(buf, make([]byte, n)) {
 		t.Errorf("unwritten bytes past the end of the file: err %v, want zeros", err)
+	}
+	if pf.writeFailed.Load() {
+		t.Error("write failure flagged before any write failed")
 	}
 	pf.releaseLocked(grown)
 	if st, _ := f.Stat(); pf.end != 4*n || st.Size() != 4*n || pf.free[len(pf.free)-1] != (extent{2 * n, 2 * n}) {
@@ -139,5 +142,24 @@ func skipUnlessReserveFails(t *testing.T) {
 	if s, err := newFileBackedStorage(t.TempDir(), 1<<60); err == nil {
 		_ = s.Close()
 		t.Skip("this filesystem does not reserve space up front")
+	}
+}
+
+// A failed write (ENOSPC on a sparse file) is reported to the caller and flagged
+// for the log once.
+func TestPieceFileWriteFailureFlagged(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "pieces-*.dat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close() // every write now fails
+	pf := &pieceFile{f: f}
+	for range 2 {
+		if _, err := (fileBuf{pf, extent{0, 4096}}).WriteAt(make([]byte, 16), 0); err == nil {
+			t.Fatal("write to a closed file succeeded")
+		}
+	}
+	if !pf.writeFailed.Load() {
+		t.Error("write failure not flagged")
 	}
 }

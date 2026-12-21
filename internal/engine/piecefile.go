@@ -23,6 +23,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+
+	"github.com/rivulet-kodi/rivulet-engine/internal/logging"
 )
 
 // extent is a byte range of the cache file.
@@ -37,11 +40,13 @@ type pieceFile struct {
 	free   []extent // unallocated ranges, sorted by offset and coalesced
 	end    int64    // file length handed out so far (beyond the budget only on overage)
 	budget int64    // space past it is handed out only on overage and given back once free
+
+	writeFailed atomic.Bool // a failed write has been logged
 }
 
 // fileBuf is a piece buffer stored in an extent of the cache file.
 type fileBuf struct {
-	f   *os.File
+	pf  *pieceFile
 	ext extent
 }
 
@@ -49,7 +54,7 @@ type fileBuf struct {
 // the budget lies beyond the end of the file until its piece is written, and
 // a fresh RAM buffer reads as zeros too.
 func (b fileBuf) ReadAt(p []byte, off int64) (int, error) {
-	n, err := b.f.ReadAt(p, b.ext.off+off)
+	n, err := b.pf.f.ReadAt(p, b.ext.off+off)
 	if errors.Is(err, io.EOF) {
 		clear(p[n:])
 		return len(p), nil
@@ -57,7 +62,16 @@ func (b fileBuf) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
-func (b fileBuf) WriteAt(p []byte, off int64) (int, error) { return b.f.WriteAt(p, b.ext.off+off) }
+// WriteAt can fail mid-stream (ENOSPC) where the space was not reserved: a
+// sparse file, or growth past the budget. The piece is then downloaded again;
+// the first failure is logged.
+func (b fileBuf) WriteAt(p []byte, off int64) (int, error) {
+	n, err := b.pf.f.WriteAt(p, b.ext.off+off)
+	if err != nil && b.pf.writeFailed.CompareAndSwap(false, true) {
+		logging.For("engine").Warn("piece cache file write failed", "err", err)
+	}
+	return n, err
+}
 
 // newFileBackedStorage returns a memStorage bounded by capacity bytes whose
 // piece bytes live in a pieces-*.dat file in dir, one per engine, so engines
@@ -103,7 +117,7 @@ func newFileBackedStorage(dir string, capacity int64) (*memStorage, error) {
 func (pf *pieceFile) allocLocked(n int64, pop func() *memPiece, free func(*memPiece)) pieceBuf {
 	for {
 		if e, ok := pf.take(n); ok {
-			return fileBuf{pf.f, e}
+			return fileBuf{pf, e}
 		}
 		victim := pop()
 		if victim == nil {
@@ -113,7 +127,7 @@ func (pf *pieceFile) allocLocked(n int64, pop func() *memPiece, free func(*memPi
 	}
 	e := extent{pf.end, n}
 	pf.end += n
-	return fileBuf{pf.f, e}
+	return fileBuf{pf, e}
 }
 
 // take carves n bytes from the first free range long enough.

@@ -178,6 +178,8 @@ services:
       RIVULET_TORRENT_IDLE_TIMEOUT: "300"
       # optional: stream through a bounded RAM cache instead of disk (bytes; 0 = disk)
       # RIVULET_MEMORY_CACHE_SIZE: "536870912"   # 512 MiB
+      # or the same bounded cache in one file under /data (bytes; 0 = off)
+      # RIVULET_HYBRID_CACHE_SIZE: "536870912"   # 512 MiB
     volumes:
       - /mnt/POOL/apps/rivulet-engine:/data
     healthcheck:
@@ -218,6 +220,7 @@ Notes:
 | `RIVULET_HWACCEL` | _(auto)_ | `0` forces software libx264; or pin `vaapi` / `nvenc` / `qsv` / `videotoolbox` / `v4l2m2m` |
 | `RIVULET_HTTP_LOG` | _(unset)_ | set to `1` to log each request path |
 | `RIVULET_MEMORY_CACHE_SIZE` | `0` | in-RAM piece-cache budget in bytes; `0` writes pieces to `/data`. Set `>0` to never touch disk (ideal on ephemeral Spaces / low-disk hosts) |
+| `RIVULET_HYBRID_CACHE_SIZE` | `0` | the same bounded cache with piece data in one file under `/data` instead of RAM: capped disk use, backward seeks served from disk. Takes precedence over `RIVULET_MEMORY_CACHE_SIZE`, which becomes its fallback |
 | `RIVULET_MEM_LIMIT` | _(unset)_ | soft memory ceiling in bytes (`GOMEMLIMIT` also honoured); RSS high-water is returned to the OS every 5 min |
 | `RIVULET_DISABLE_WEBTORRENT` | `1` (image) | WebTorrent/WebRTC (pion) peers are off by default in the image — cuts ~60% of goroutines & RAM; set `0` to re-enable |
 | `RIVULET_DISABLE_TRACKERS` | _(unset)_ | `1` = DHT/PEX/webseeds only (no tracker announces); for private / DHT-only operation |

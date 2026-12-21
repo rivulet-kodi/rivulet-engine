@@ -362,7 +362,7 @@ func New(cfg types.Config) (types.EngineManager, error) {
 	// or two instances (and the test suite) collide on that port.
 	cc.ListenPort = cfg.ListenPort
 
-	// Storage backend. Default (MemoryCacheSize == 0): file storage partitioned
+	// Storage backend. Default (neither cache size set): file storage partitioned
 	// by info-hash so torrents don't collide on disk. Opt-in: a bounded in-RAM
 	// backend that never writes piece data to disk (mobile/Termux/low-disk/
 	// HuggingFace), or the same bounded cache kept in one file of
