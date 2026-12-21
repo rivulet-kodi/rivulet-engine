@@ -10655,6 +10655,20 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "localTokenHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Rivulet-Token",
+        "description": "`RIVULET_LOCAL_TOKEN`, required on every request only when that variable is set (off by default, so no operation lists it as required). CORS preflights are answered without it."
+      },
+      "localTokenQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "rivulet_token",
+        "description": "The same token as a query parameter, for URLs handed to a player that cannot send headers. Either one matching is enough."
+      }
+    },
     "responses": {
       "ForbiddenOrigin": {
         "description": "The request was refused before routing: foreign `Origin` header, cross-site request without `Origin` to a side-effecting route (`Sec-Fetch-Site: cross-site`), a `Host` header that fails the DNS-rebinding guard, or a missing or wrong `RIVULET_LOCAL_TOKEN`.",
