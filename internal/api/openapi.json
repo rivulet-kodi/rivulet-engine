@@ -3,7 +3,7 @@
   "info": {
     "title": "rivulet-engine enginefs API",
     "summary": "HTTP API of rivulet-engine, a drop-in for Stremio's streaming server (server.js).",
-    "description": "HTTP API served by rivulet-engine, a pure-Go drop-in for Stremio's streaming server (server.js) on port 11470. The API has no authentication: any process that can reach the port is trusted. Browser requests carrying an `Origin` header are checked against an allowlist (`RIVULET_ALLOWED_ORIGINS` plus built-in Stremio web and localhost defaults) before any route runs and are refused with 403 otherwise. `serverVersion` is reported as 4.21.0 for client feature-gating; it is independent of the binary build version.",
+    "description": "HTTP API served by rivulet-engine, a pure-Go drop-in for Stremio's streaming server (server.js) on port 11470. The API has no authentication by default: any process that can reach the port is trusted. With `RIVULET_LOCAL_TOKEN` set, every request must carry that token in the `X-Rivulet-Token` header or the `rivulet_token` query parameter, and is refused with 403 otherwise (CORS preflights excepted). Browser requests carrying an `Origin` header are checked against an allowlist (`RIVULET_ALLOWED_ORIGINS` plus built-in Stremio web and localhost defaults) before any route runs and are refused with 403 otherwise. `serverVersion` is reported as 4.21.0 for client feature-gating; it is independent of the binary build version.",
     "version": "4.21.0",
     "license": {
       "name": "MIT",
@@ -10655,9 +10655,23 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "localTokenHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Rivulet-Token",
+        "description": "`RIVULET_LOCAL_TOKEN`, required on every request only when that variable is set (off by default, so no operation lists it as required). CORS preflights are answered without it."
+      },
+      "localTokenQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "rivulet_token",
+        "description": "The same token as a query parameter, for URLs handed to a player that cannot send headers. Either one matching is enough."
+      }
+    },
     "responses": {
       "ForbiddenOrigin": {
-        "description": "The request was refused before routing: foreign `Origin` header, cross-site request without `Origin` to a side-effecting route (`Sec-Fetch-Site: cross-site`), or a `Host` header that fails the DNS-rebinding guard.",
+        "description": "The request was refused before routing: foreign `Origin` header, cross-site request without `Origin` to a side-effecting route (`Sec-Fetch-Site: cross-site`), a `Host` header that fails the DNS-rebinding guard, or a missing or wrong `RIVULET_LOCAL_TOKEN`.",
         "content": {
           "application/json": {
             "schema": {

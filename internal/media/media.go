@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rivulet-kodi/rivulet-engine/internal/netguard"
@@ -57,9 +58,9 @@ var openSubClient = &http.Client{
 // another loopback/private target.
 var openSubSelfClient = &http.Client{
 	Timeout: 15 * time.Second,
-	Transport: &http.Transport{
+	Transport: selfTransport{&http.Transport{
 		DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-	},
+	}},
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return fmt.Errorf("stopped after %d redirects", len(via))
@@ -210,6 +211,24 @@ func isInfoHashSeg(s string) bool {
 	return true
 }
 
+// localToken is RIVULET_LOCAL_TOKEN (HLSConfig.LocalToken), set by New. The
+// clients for this server's own origin (openSubSelfClient, the relay's
+// selfClient) send it, so requiring it does not lock out the media relay or the
+// subtitle and hash fetches. ffmpeg never calls the server directly: it reads
+// through the relay's own listener.
+var localToken atomic.Pointer[string]
+
+// selfTransport sends localToken on requests to this server's own origin.
+type selfTransport struct{ http.RoundTripper }
+
+func (t selfTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if tok := localToken.Load(); tok != nil && *tok != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("X-Rivulet-Token", *tok)
+	}
+	return t.RoundTripper.RoundTrip(req)
+}
+
 // subClientFor picks the HTTP client for rawURL: the loopback-permitting
 // openSubSelfClient for this server's own origin, the SSRF-guarded
 // openSubClient for everything else.
@@ -262,6 +281,7 @@ type prober struct {
 // to skip /settings integration entirely.
 func New(baseURLLocal string, cfg HLSConfig, settings SettingsSource) types.MediaProber {
 	base := strings.TrimRight(baseURLLocal, "/")
+	localToken.Store(&cfg.LocalToken)
 	p := &prober{
 		baseURLLocal: base,
 		hls:          newHLS(base, cfg, settings),

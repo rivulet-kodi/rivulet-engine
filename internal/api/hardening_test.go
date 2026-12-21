@@ -42,6 +42,36 @@ func TestHostAllowed_RebindingBlocked(t *testing.T) {
 	}
 }
 
+func TestLocalTokenRequired(t *testing.T) {
+	h := newHandlerWithCfg(t, func(c *types.Config) { c.LocalToken = "session-secret" })
+	for _, tc := range []struct {
+		method, target, header string
+		want                   int
+	}{
+		{http.MethodGet, "/heartbeat", "", http.StatusForbidden},
+		{http.MethodGet, "/heartbeat?rivulet_token=wrong", "", http.StatusForbidden},
+		{http.MethodGet, "/heartbeat?token=session-secret", "", http.StatusForbidden}, // the proxy's key
+		{http.MethodGet, "/heartbeat", "wrong", http.StatusForbidden},
+		{http.MethodGet, "/heartbeat?rivulet_token=session-secret", "", http.StatusOK},
+		{http.MethodGet, "/heartbeat", "session-secret", http.StatusOK},
+		{http.MethodGet, "/heartbeat?rivulet_token=session-secret", "wrong", http.StatusOK}, // either one matching
+		{http.MethodOptions, "/heartbeat", "", http.StatusOK},                               // a preflight carries no custom header
+	} {
+		req := httptest.NewRequest(tc.method, tc.target, nil)
+		if tc.header != "" {
+			req.Header.Set("X-Rivulet-Token", tc.header)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s with header %q: status = %d, want %d", tc.method, tc.target, tc.header, rec.Code, tc.want)
+		}
+		if tc.method == http.MethodOptions && !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "X-Rivulet-Token") {
+			t.Error("preflight does not allow the X-Rivulet-Token header")
+		}
+	}
+}
+
 func TestHostAllowed_PublicURL(t *testing.T) {
 	h := newHandlerWithCfg(t, func(c *types.Config) { c.PublicURL = "https://stremio.example.org" })
 	req := httptest.NewRequest(http.MethodGet, "/heartbeat", nil)
@@ -138,3 +168,16 @@ func TestProxyHeaderFilters(t *testing.T) {
 }
 
 func blockedResp(n string) bool { return streamproxy.BlockedRespHeader(http.CanonicalHeaderKey(n)) }
+
+// A recording's input URL keeps its own query when the local token is added.
+func TestSelfMediaURLCarriesLocalToken(t *testing.T) {
+	s := &server{cfg: types.Config{HTTPPort: 11470, LocalToken: "a b"}}
+	for rel, want := range map[string]string{
+		"/proxy/x.m3u8":     "http://127.0.0.1:11470/proxy/x.m3u8?rivulet_token=a+b",
+		"/proxy/x.m3u8?d=1": "http://127.0.0.1:11470/proxy/x.m3u8?d=1&rivulet_token=a+b",
+	} {
+		if got := s.selfMediaURL(rel); got != want {
+			t.Errorf("selfMediaURL(%q) = %q, want %q", rel, got, want)
+		}
+	}
+}

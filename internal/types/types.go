@@ -146,6 +146,10 @@ type Config struct {
 	// response gets Access-Control-Allow-Origin: *) when
 	// RIVULET_ALLOWED_ORIGINS is exactly "*". Default false.
 	AllowAllOrigins bool
+	// LocalToken, when non-empty, must accompany every HTTP request (the
+	// X-Rivulet-Token header or ?rivulet_token=), so other processes on the
+	// same device cannot use the localhost API; "" disables the check.
+	LocalToken string
 
 	// CreateMetadataWait bounds how long /create, /{infoHash}/create, and
 	// /{infoHash}/{fileIdx} wait for a newly-added torrent's metadata

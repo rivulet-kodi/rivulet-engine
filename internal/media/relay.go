@@ -206,7 +206,7 @@ func newMediaRelay(blockPrivate bool) *mediaRelay {
 		},
 	}
 	r.selfClient = &http.Client{
-		Transport: &http.Transport{
+		Transport: selfTransport{&http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				if want, _ := ctx.Value(relaySelfAddrKey{}).(string); want == "" || addr != want {
 					return nil, fmt.Errorf("media relay: self dial to %s refused", addr)
@@ -216,7 +216,7 @@ func newMediaRelay(blockPrivate bool) *mediaRelay {
 			ResponseHeaderTimeout: 60 * time.Second, // /yt runs yt-dlp before answering
 			MaxIdleConnsPerHost:   8,
 			IdleConnTimeout:       90 * time.Second,
-		},
+		}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return r

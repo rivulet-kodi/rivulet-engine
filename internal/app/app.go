@@ -176,6 +176,7 @@ func Run(ctx context.Context, cfg Config, logw io.Writer) error {
 		HTTPLog:             envBool(lookup, "RIVULET_HTTP_LOG", false),                                       // structured access-log line per request
 		AllowedOrigins:      allowedOriginsExtra,                                                              // extra CORS origins (RIVULET_ALLOWED_ORIGINS)
 		AllowAllOrigins:     allowAllOrigins,                                                                  // RIVULET_ALLOWED_ORIGINS="*" => legacy no-check CORS
+		LocalToken:          getenv(lookup, "RIVULET_LOCAL_TOKEN", ""),                                        // per-session loopback API/stream capability ("" = disabled)
 		// CreateMetadataWait bounds /create, /{infoHash}/create, and
 		// /{infoHash}/{fileIdx}'s wait for a torrent's metadata (issue #20).
 		CreateMetadataWait: envDuration(lookup, "RIVULET_CREATE_METADATA_TIMEOUT", 90*time.Second),
@@ -799,6 +800,10 @@ func hlsConfig(lookup Lookup) media.HLSConfig {
 		// Memory for the relay's header/index cache
 		// (RIVULET_HLS_RELAY_CACHE_BYTES); 0 = off.
 		RelayCacheBytes: relayCacheBytes,
+
+		// Per-session loopback capability for internal self-requests
+		// (RIVULET_LOCAL_TOKEN); "" = disabled.
+		LocalToken: getenv(lookup, "RIVULET_LOCAL_TOKEN", ""),
 	}
 }
 

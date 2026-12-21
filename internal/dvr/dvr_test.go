@@ -649,6 +649,7 @@ func TestRedactURL(t *testing.T) {
 		"https://h/p?api_password=x":                  "https://h/p",
 		"https://h/p?a=1&api_password=x&b=2":          "https://h/p?a=1&b=2",
 		"https://h/p?token=abc&d=ZGVm#frag":           "https://h/p?d=ZGVm#frag",
+		"http://127.0.0.1:1/p?d=1&rivulet_token=s3":   "http://127.0.0.1:1/p?d=1",
 		"https://h/p?a=1&api%5Fpassword=x":            "https://h/p?a=1",
 		"https://h/p?key=api_password&notoken=1":      "https://h/p?key=api_password&notoken=1",
 		"https://h/p?d=http%3A%2F%2Fa%2Fb%3Ftoken%3D": "https://h/p?d=http%3A%2F%2Fa%2Fb%3Ftoken%3D",
@@ -701,5 +702,14 @@ func TestExecRunnerWithFakeFFmpeg(t *testing.T) {
 	}
 	if v.Status != StatusStopped || v.FileSizeBytes == nil || *v.FileSizeBytes != 6 {
 		t.Errorf("after stop: %+v", v)
+	}
+}
+
+// ffmpeg echoes its input URL, local token included, to stderr; the recording's
+// error keeps the tail of it, so the token must not survive there.
+func TestFailureMessageRedactsLocalToken(t *testing.T) {
+	stderr := "[http @ 0x1] HTTP error 404\nhttp://127.0.0.1:11470/proxy/x.m3u8?d=1&rivulet_token=s3cret: Server returned 404 Not Found"
+	if got := failureMessage(errors.New("exit status 1"), stderr); strings.Contains(got, "s3cret") {
+		t.Errorf("token leaked into the recording error: %q", got)
 	}
 }
