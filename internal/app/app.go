@@ -135,6 +135,7 @@ func Run(ctx context.Context, cfg Config, logw io.Writer) error {
 		AppPath:             appPath,
 		CacheRoot:           cacheRoot,
 		MemoryCacheSize:     envInt64(lookup, "RIVULET_MEMORY_CACHE_SIZE", 0),                                                    // bytes; 0 = disabled (write pieces to disk)
+		HybridCacheSize:     envInt64(lookup, "RIVULET_HYBRID_CACHE_SIZE", 0),                                                    // bytes; 0 = disabled; bounded piece cache in one file
 		StorageMmap:         strings.EqualFold(strings.TrimSpace(getenv(lookup, "TORRENT_STORAGE_DEFAULT_FILE_IO", "")), "mmap"), // default classic pread/pwrite; "mmap" opts in
 		ListenPort:          envInt(lookup, "BT_LISTEN_PORT", 0),
 		WebUI:               getenv(lookup, "WEB_UI_LOCATION", "https://web.stremio.com/"),

@@ -362,21 +362,38 @@ func New(cfg types.Config) (types.EngineManager, error) {
 	// or two instances (and the test suite) collide on that port.
 	cc.ListenPort = cfg.ListenPort
 
-	// Storage backend. Default (MemoryCacheSize == 0): file storage partitioned
+	// Storage backend. Default (neither cache size set): file storage partitioned
 	// by info-hash so torrents don't collide on disk. Opt-in: a bounded in-RAM
 	// backend that never writes piece data to disk (mobile/Termux/low-disk/
-	// HuggingFace). Both backends are ClientImplClosers; anacrolix only closes
-	// the default storage it creates itself, never a provided one, so the manager
-	// closes it (see Close).
+	// HuggingFace), or the same bounded cache kept in one file of
+	// HybridCacheSize bytes (see piecefile.go). All are ClientImplClosers;
+	// anacrolix only closes the default storage it creates itself, never a
+	// provided one, so the manager closes it (see Close).
 	var storageCloser io.Closer
 	var memStore *memStorage
-	if cfg.MemoryCacheSize > 0 {
+	if cfg.HybridCacheSize > 0 {
+		ms, err := newFileBackedStorage(cfg.CacheRoot, cfg.HybridCacheSize)
+		switch {
+		case err == nil:
+			cc.DefaultStorage = ms
+			storageCloser = ms
+			memStore = ms
+			logging.For("engine").Info("bounded piece cache file enabled", "dir", cfg.CacheRoot, "bytes", cfg.HybridCacheSize)
+		case cfg.MemoryCacheSize > 0:
+			logging.For("engine").Warn("piece cache file unavailable; using the in-RAM piece cache", "err", err)
+		default:
+			return nil, err
+		}
+	}
+	switch {
+	case memStore != nil: // the cache file, opened above
+	case cfg.MemoryCacheSize > 0:
 		ms := newMemStorage(cfg.MemoryCacheSize)
 		cc.DefaultStorage = ms
 		storageCloser = ms
 		memStore = ms
 		logging.For("engine").Info("in-RAM piece cache enabled; piece data not written to disk", "bytes", cfg.MemoryCacheSize)
-	} else {
+	default:
 		fs := newFileStorage(cfg.CacheRoot, cfg.StorageMmap)
 		cc.DefaultStorage = fs
 		storageCloser = fs
@@ -990,9 +1007,9 @@ func (m *manager) evict(budget int64) {
 		return
 	}
 
-	// In-RAM mode keeps no piece data on disk, so there is nothing to measure or
-	// evict by size: skip the walk entirely.
-	if m.cfg.MemoryCacheSize > 0 {
+	// The bounded caches (RAM or one file) keep no per-torrent piece data on
+	// disk, so there is nothing to measure or evict by size: skip the walk.
+	if m.mem != nil {
 		return
 	}
 
