@@ -36,28 +36,40 @@ import (
 	"unsafe"
 )
 
-// cString copies a Java string into a C string the caller frees. It decodes
-// the UTF-16 chars itself: GetStringUTFChars returns modified UTF-8, which
-// would corrupt characters outside the BMP (e.g. emoji) in the settings JSON.
-func cString(env *C.JNIEnv, s C.jstring) *C.char {
+// cString copies a Java string into a C string the caller frees; a null
+// jstring gives nil. It decodes the UTF-16 chars itself: GetStringUTFChars
+// returns modified UTF-8, which would corrupt characters outside the BMP (e.g.
+// emoji) in the settings JSON. ok is false if the JVM could not hand over the
+// chars (out of memory, with an exception pending).
+func cString(env *C.JNIEnv, s C.jstring) (_ *C.char, ok bool) {
 	if s == 0 { // cgo maps JNI object types to uintptr
-		return nil
+		return nil, true
 	}
 	p := C.rtv_chars(env, s)
 	if p == nil {
-		return nil
+		return nil, false
 	}
 	defer C.rtv_release(env, s, p)
 	u := unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(C.rtv_len(env, s)))
-	return C.CString(string(utf16.Decode(u)))
+	return C.CString(string(utf16.Decode(u))), true
 }
 
+// Java_dev_rivulet_engine_Native_start returns ServerStart's code, or 1 (as
+// for an init error) if a string argument could not be read.
+//
 //export Java_dev_rivulet_engine_Native_start
 func Java_dev_rivulet_engine_Native_start(env *C.JNIEnv, this C.jobject, logPath, envJSON C.jstring) C.jint {
-	lp := cString(env, logPath)
+	// A string the JVM couldn't hand over must not start the server on defaults.
+	lp, ok := cString(env, logPath)
 	defer C.free(unsafe.Pointer(lp))
-	ej := cString(env, envJSON)
+	if !ok {
+		return 1
+	}
+	ej, ok := cString(env, envJSON)
 	defer C.free(unsafe.Pointer(ej))
+	if !ok {
+		return 1
+	}
 	return C.jint(ServerStart(lp, ej))
 }
 
