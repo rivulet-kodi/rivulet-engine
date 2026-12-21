@@ -43,7 +43,7 @@ func TestStripTrackerPrefixes(t *testing.T) {
 // no host and drop it, so the engine never learned the stream's own trackers.
 func TestHandleStreamAcceptsTrackerPrefixedSources(t *testing.T) {
 	em := &trackerSpyEM{fakeEM: newFakeEM(testEngine())}
-	h := New(em, &fakeSS{}, &fakeProber{}, types.Config{HTTPPort: 11470})
+	h := New(em, &fakeSS{}, &fakeProber{}, types.Config{HTTPPort: 11470, AllowedHosts: "example.com"})
 	q := url.Values{"tr": {
 		"tracker:udp://tracker.example.com:80/announce",
 		"dht:" + testIH,
@@ -68,7 +68,7 @@ func TestHandleStreamAcceptsTrackerPrefixedSources(t *testing.T) {
 // path already normalised them and must keep doing so, including the SSRF filter.
 func TestHandleCreatePeerSearchSourcesStayNormalised(t *testing.T) {
 	em := &trackerSpyEM{fakeEM: newFakeEM(testEngine())}
-	h := New(em, &fakeSS{}, &fakeProber{}, types.Config{HTTPPort: 11470})
+	h := New(em, &fakeSS{}, &fakeProber{}, types.Config{HTTPPort: 11470, AllowedHosts: "example.com"})
 	body := `{"peerSearch":{"min":40,"max":200,"sources":["dht:` + testIH + `","tracker:udp://b.example.com:80/announce","tracker:http://127.0.0.1:9/a"]}}`
 	rec := serve(t, h, http.MethodPost, "/"+testIH+"/create", strings.NewReader(body))
 	if rec.Code != http.StatusOK {

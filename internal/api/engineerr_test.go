@@ -56,7 +56,7 @@ func TestMediaRoutesMapCallerErrorsTo400(t *testing.T) {
 		{"/opensubHash?videoUrl=http://x/y", fmt.Errorf("HEAD failed"), http.StatusInternalServerError},
 	} {
 		h := New(newFakeEM(), &fakeSS{}, &fakeProber{probeErr: tc.err}, types.Config{
-			HTTPPort: 11470, WebUI: "https://web.stremio.com/", AppPath: t.TempDir(),
+			HTTPPort: 11470, WebUI: "https://web.stremio.com/", AppPath: t.TempDir(), AllowedHosts: "example.com",
 		})
 		rec := serve(t, h, http.MethodGet, tc.path, nil)
 		if rec.Code != tc.want {
@@ -91,7 +91,7 @@ func TestSubtitleRoutesReportFailures(t *testing.T) {
 			{"upstream failure", fmt.Errorf("dial tcp: connection refused"), http.StatusBadGateway},
 		} {
 			h := New(newFakeEM(testEngine()), &fakeSS{}, &fakeProber{writeSubsErr: tc.err}, types.Config{
-				HTTPPort: 11470, WebUI: "https://web.stremio.com/", AppPath: t.TempDir(),
+				HTTPPort: 11470, WebUI: "https://web.stremio.com/", AppPath: t.TempDir(), AllowedHosts: "example.com",
 			})
 			rec := serve(t, h, http.MethodGet, path, nil)
 			if rec.Code != tc.want {

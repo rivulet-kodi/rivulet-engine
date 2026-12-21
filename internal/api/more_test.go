@@ -31,7 +31,7 @@ import (
 func localAddonHandler(t *testing.T) http.Handler {
 	t.Helper()
 	ss := &fakeSS{vals: map[string]any{"localAddonEnabled": true}}
-	cfg := types.Config{HTTPPort: 11470, WebUI: "https://web.stremio.com/"}
+	cfg := types.Config{HTTPPort: 11470, WebUI: "https://web.stremio.com/", AllowedHosts: "example.com"}
 	return New(newFakeEM(), ss, &fakeProber{}, cfg)
 }
 

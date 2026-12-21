@@ -245,7 +245,9 @@ func newHandler(t *testing.T, engines ...*fakeEngine) http.Handler {
 		WebUI:              "https://web.stremio.com/",
 		EnableDLNA:         false,
 		CreateMetadataWait: 90 * time.Second,
-		AppPath:            t.TempDir(), // settings, recordings and cert files stay out of the package dir
+		AppPath:            t.TempDir(),   // settings, recordings and cert files stay out of the package dir
+		AllowedHosts:       "example.com", // httptest's default Host
+		ProxyAllowPrivate:  true,          // fixtures are httptest servers on loopback
 	}
 	return New(newFakeEM(engines...), &fakeSS{}, &fakeProber{}, cfg)
 }
@@ -260,7 +262,9 @@ func newHandlerWithCfg(t *testing.T, mutate func(*types.Config), engines ...*fak
 		WebUI:              "https://web.stremio.com/",
 		EnableDLNA:         false,
 		CreateMetadataWait: 90 * time.Second,
-		AppPath:            t.TempDir(), // settings, recordings and cert files stay out of the package dir
+		AppPath:            t.TempDir(),   // settings, recordings and cert files stay out of the package dir
+		AllowedHosts:       "example.com", // httptest's default Host
+		ProxyAllowPrivate:  true,          // fixtures are httptest servers on loopback
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -1231,7 +1235,7 @@ func TestHandlerPostSettingsValidation(t *testing.T) {
 
 func TestHandlerPostSettingsDropsReadOnlyKeys(t *testing.T) {
 	ss := &fakeSS{}
-	cfg := types.Config{HTTPPort: 11470, CacheRoot: "/cache"}
+	cfg := types.Config{HTTPPort: 11470, CacheRoot: "/cache", AllowedHosts: "example.com"}
 	h := New(newFakeEM(), ss, &fakeProber{}, cfg)
 	body := `{"appPath":"/evil","cacheRoot":"/cache","serverVersion":"9.9.9","cacheSize":1024}`
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(body))
@@ -1257,7 +1261,7 @@ func TestHandlerPostSettingsDropsReadOnlyKeys(t *testing.T) {
 // unchanged root is the bug this guards.
 func TestHandlerPostSettingsRejectsCacheRootChange(t *testing.T) {
 	ss := &fakeSS{}
-	h := New(newFakeEM(), ss, &fakeProber{}, types.Config{HTTPPort: 11470, CacheRoot: "/cache"})
+	h := New(newFakeEM(), ss, &fakeProber{}, types.Config{HTTPPort: 11470, CacheRoot: "/cache", AllowedHosts: "example.com"})
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(`{"cacheRoot":"/elsewhere","cacheSize":7}`))
 	req.RemoteAddr = "127.0.0.1:5555"
 	rec := httptest.NewRecorder()

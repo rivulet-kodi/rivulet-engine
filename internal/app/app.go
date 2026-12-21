@@ -151,6 +151,9 @@ func Run(ctx context.Context, cfg Config, logw io.Writer) error {
 		ProxyPublicURL:      proxyPublicURL,
 		ProxyUpstream:       getenv(lookup, "RIVULET_PROXY_UPSTREAM", ""),
 		ProxyPrivateAllow:   getenv(lookup, "RIVULET_PROXY_PRIVATE_ALLOW", ""), // IPs/CIDRs/hostnames reachable even when private destinations are blocked
+		ProxyAllowPrivate:   proxyAllowPrivate(lookup),
+		TrustedProxies:      getenv(lookup, "RIVULET_TRUSTED_PROXIES", ""),
+		AllowedHosts:        getenv(lookup, "RIVULET_ALLOWED_HOSTS", ""),
 		ExtractorsFile:      getenv(lookup, "RIVULET_EXTRACTORS_FILE", ""),
 		ExtractorsURL:       optionalURL(lookup, "RIVULET_EXTRACTORS_URL"), // remote extractor definitions; "" / off disables
 		ExtractorsPubKey:    getenv(lookup, "RIVULET_EXTRACTORS_PUBKEY", ""),
@@ -696,6 +699,15 @@ func isLoopbackAddr(addr string) bool {
 // transcodeMaxWidth, transcodeConcurrency, transcodeHardwareAccel,
 // transcodeProfile) are applied downstream by internal/media at HLS
 // session-creation time — see media.HLSConfig and effectiveSessionConfig.
+// proxyAllowPrivate reports RIVULET_PROXY_ALLOW_PRIVATE=1 (or true/yes). It is
+// stricter than envBool: anything else, a typo included, keeps private
+// destinations blocked.
+func proxyAllowPrivate(lookup Lookup) bool {
+	v, _ := lookup("RIVULET_PROXY_ALLOW_PRIVATE")
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v == "1" || v == "true" || v == "yes"
+}
+
 func hlsConfig(lookup Lookup) media.HLSConfig {
 	d := media.DefaultHLSConfig()
 	// envDuration keeps unset/negative/invalid at the 60s default but returns

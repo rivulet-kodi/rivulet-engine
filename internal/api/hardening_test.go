@@ -116,7 +116,7 @@ func TestSettingsPostOriginlessRemoteRefused(t *testing.T) {
 
 func TestSettingsPostDropsUnknownKeys(t *testing.T) {
 	ss := &fakeSS{}
-	h := New(newFakeEM(), ss, &fakeProber{}, types.Config{HTTPPort: 11470})
+	h := New(newFakeEM(), ss, &fakeProber{}, types.Config{HTTPPort: 11470, AllowedHosts: "example.com"})
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(`{"cacheSize":5,"evil":"x"}`))
 	req.RemoteAddr = "127.0.0.1:1"
 	rec := httptest.NewRecorder()
@@ -143,8 +143,7 @@ func TestSideEffectingRouteCoverage(t *testing.T) {
 }
 
 func TestProxyBlocksPrivateByDefault(t *testing.T) {
-	t.Setenv("RIVULET_PROXY_ALLOW_PRIVATE", "")
-	h := newHandler(t)
+	h := newHandlerWithCfg(t, func(c *types.Config) { c.ProxyAllowPrivate = false })
 	req := httptest.NewRequest(http.MethodGet, "/proxy/d=http%3A%2F%2F127.0.0.1%3A1/x", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

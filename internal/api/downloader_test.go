@@ -73,7 +73,7 @@ func newDLOrigin(t *testing.T, size int) *dlOrigin {
 
 func dlHandler(t *testing.T, cacheRoot string, mutate func(*types.Config)) http.Handler {
 	t.Helper()
-	cfg := types.Config{HTTPPort: 11470, CacheRoot: cacheRoot, AppPath: cacheRoot, IPCKey: "k"}
+	cfg := types.Config{HTTPPort: 11470, CacheRoot: cacheRoot, AppPath: cacheRoot, IPCKey: "k", AllowedHosts: "example.com", ProxyAllowPrivate: true}
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -359,10 +359,9 @@ func TestDownloaderGuards(t *testing.T) {
 // the SSRF guard (download ends in error), while this server's own URLs (the
 // torrent stream URLs core hands over) are fetched in-process.
 func TestDownloaderSSRFAndSelfURL(t *testing.T) {
-	t.Setenv("RIVULET_PROXY_ALLOW_PRIVATE", "")
 	o := newDLOrigin(t, 4096)
 	close(o.release)
-	h := dlHandler(t, t.TempDir(), nil)
+	h := dlHandler(t, t.TempDir(), func(c *types.Config) { c.ProxyAllowPrivate = false })
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
