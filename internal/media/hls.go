@@ -1685,13 +1685,14 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 	// Once shutdown has begun, the only attempt allowed is the first: the
 	// longer-pre-roll retry would re-read a source that is going away (a
 	// refused retry counts as a failed one, so the first output is served).
-	attempts := 0
-	encodeOnce := func(preRoll float64, out string) (string, error) {
+	attempts, inputErr := 0, ""
+	encodeOnce := func(preRoll float64, out string) (hit string, err error) {
 		attempts++
 		if attempts > 1 && m.closing.Load() {
 			return "", errShuttingDown
 		}
-		return encode(preRoll, out)
+		inputErr, err = encode(preRoll, out)
+		return inputErr, err
 	}
 	// ffmpeg can exit 0 with a segment missing its video or cut short by an
 	// input error, so inspect the output before caching it (see segcheck.go).
@@ -1699,7 +1700,23 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 	// output survives a failed or timed-out retry.
 	began := time.Now()
 	want := segExpectation(kind, hasVideo, videoEnd, hasAudio, start, dur)
-	inspect := m.segmentInspector(s, n, filename, sessionDur, want)
+	judge := m.segmentInspector(s, n, filename, sessionDur, want)
+	inspect := func(path string) (segVerdict, error) {
+		v, err := judge(path)
+		// With the header and index in the relay cache, ffmpeg can open a
+		// source that is down. Without the cache its open fails, and so does
+		// the segment.
+		// A failure is known by its source only, so it may be another
+		// segment's: if this ffmpeg logged none and a longer pre-roll may
+		// repair the segment, that comes first (see transcodeChecked).
+		repairable := v.videoMissing && inputErr == "" && preRolls.retries(start)
+		if err == nil && !repairable && globalRelay.cache.enabled() {
+			if f, ok := globalRelay.failureSince(inputURL, began); ok && lostToSource(f, v, inputErr) {
+				return v, errSegmentLost
+			}
+		}
+		return v, err
+	}
 	retryTmp := segFile + ".retry.tmp.ts"
 	out, reason, err := transcodeChecked(dctx, filename, start, preRolls, [2]string{tmp, retryTmp}, encodeOnce, inspect)
 	if err != nil {

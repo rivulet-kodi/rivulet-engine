@@ -48,6 +48,9 @@ import (
 // only a read whose every try is odd has its last answer relayed and
 // compared as usual.
 //
+// A failed read is no difference: the recorded ranges are kept, but nothing
+// is answered from them until an upstream read succeeds (see suspend).
+//
 // The zero value is disabled; setBytes enables it.
 type relayCache struct {
 	// budget caps the bytes of every recorded range, across sources; 0
@@ -78,6 +81,9 @@ type relaySource struct {
 	// off is set once a response disagreed with the recorded meta: the
 	// token is never cached again, and reads in flight are not committed.
 	off bool
+	// failing is set while the source's last upstream read failed (see
+	// suspend): nothing is answered from memory until one succeeds.
+	failing bool
 }
 
 // relayCacheSeenPerSource bounds the offsets remembered per source. The
@@ -182,7 +188,7 @@ func (c *relayCache) addToken(token string) {
 // lookup notes that ffmpeg asked token's source for the bytes at start and
 // returns the recorded range holding them (nil if none) with the source's
 // meta, and whether a fetch from start should be recorded: start was asked
-// for before.
+// for before. A failing source has no hit (see suspend).
 func (c *relayCache) lookup(token string, start int64) (hit *relaySpan, meta relayCacheMeta, record bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -201,6 +207,9 @@ func (c *relayCache) lookup(token string, start int64) (hit *relaySpan, meta rel
 			}
 		}
 		delete(src.seen, oldest)
+	}
+	if src.failing {
+		return nil, relayCacheMeta{}, record
 	}
 	for _, s := range src.spans {
 		if s.start <= start && start < s.end() && (hit == nil || s.end() > hit.end()) {
@@ -251,8 +260,9 @@ func (c *relayCache) odd(token string, resp *http.Response, start, end int64) bo
 }
 
 // observe checks a partial response for token's source against the
-// recorded meta (taking it as the meta if there is none yet). A mismatch
-// turns the source off; observe reports whether the response matched.
+// recorded meta (taking it as the meta if there is none yet). A match ends
+// a failing spell (see suspend) and a mismatch turns the source off;
+// observe reports whether the response matched.
 func (c *relayCache) observe(token string, meta relayCacheMeta) bool {
 	c.mu.Lock()
 	src := c.sources[token]
@@ -262,10 +272,14 @@ func (c *relayCache) observe(token string, meta relayCacheMeta) bool {
 		return true
 	case src.meta.header == nil:
 		src.meta = meta
-		c.mu.Unlock()
-		return true
+		fallthrough
 	case src.meta.sameSource(meta):
+		resumed := src.failing
+		src.failing = false
 		c.mu.Unlock()
+		if resumed {
+			logging.For("media").Info("relay cache resumed for a source")
+		}
 		return true
 	}
 	changed := src.meta.diff(meta)
@@ -273,6 +287,29 @@ func (c *relayCache) observe(token string, meta relayCacheMeta) bool {
 	c.mu.Unlock()
 	logRelayCacheOff(changed, "upstream read")
 	return false
+}
+
+// suspend stops answering from memory for token's source, whose last
+// upstream read failed, until one succeeds and matches (see observe). The
+// recorded ranges stay: the host failed, its file didn't change. But with the
+// header and index from memory ffmpeg would open a source that is down, fail
+// on the data alone and exit 0 with an all but empty segment; sent upstream,
+// the open fails and so does the segment, which its client can ask for again.
+// reason says how the read failed, for the log.
+func (c *relayCache) suspend(token, reason string) {
+	if !c.enabled() {
+		return
+	}
+	c.mu.Lock()
+	src := c.sources[token]
+	suspended := src != nil && !src.off && !src.failing
+	if suspended {
+		src.failing = true
+	}
+	c.mu.Unlock()
+	if suspended {
+		logging.For("media").Info("relay cache suspended for a source", "reason", reason)
+	}
 }
 
 // invalidate turns token's source off (it changed under a hit); changed
@@ -623,6 +660,11 @@ func (r *mediaRelay) serveCached(w http.ResponseWriter, req *http.Request, token
 		panic(http.ErrAbortHandler) // headers are out: fail the transfer
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if r.recordStatusFailure(req, token, resp) {
+		// The host failed: that says nothing about its file, so the cache is
+		// suspended (by the recorded failure), not turned off.
+		panic(http.ErrAbortHandler)
+	}
 	m, ok := relayCacheMetaOf(resp, next, end)
 	if !ok || !m.sameSource(meta) {
 		changed := "not a plain partial response"
@@ -630,11 +672,10 @@ func (r *mediaRelay) serveCached(w http.ResponseWriter, req *http.Request, token
 			changed = meta.diff(m)
 		}
 		r.cache.invalidate(token, changed)
-		if !r.recordStatusFailure(req, token, resp) {
-			r.recordFailure(req, token, "upstream changed while relayed from the cache", false)
-		}
+		r.recordFailure(req, token, "upstream changed while relayed from the cache", false)
 		panic(http.ErrAbortHandler)
 	}
+	r.cache.observe(token, m) // a good read: ends a failing spell
 	rec := r.cache.newRecorder(token, meta, start, last-start+1, cached)
 	r.copyUpstreamBody(w, req, token, resp.Body, rec)
 	return true
@@ -690,7 +731,7 @@ func (r *mediaRelay) copyUpstreamBody(w http.ResponseWriter, req *http.Request, 
 		// body breaks, so its context is no reliable sign that the break
 		// was ours; only a cancelled upstream read is.
 		if !errors.Is(rd.err, context.Canceled) {
-			r.storeFailure(token, "upstream body ended early", isTimeout(rd.err))
+			r.storeFailure(token, relayFailure{reason: "upstream body ended early", timeout: isTimeout(rd.err), partial: true})
 		}
 		panic(http.ErrAbortHandler)
 	}

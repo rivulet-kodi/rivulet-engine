@@ -578,7 +578,116 @@ func TestRelayCacheNoUpstreamRequestWhenFfmpegLeaves(t *testing.T) {
 	}
 }
 
+// An error status while finishing an answer from memory fails that transfer,
+// is recorded as the source's failure and suspends the cache: the next read
+// goes upstream, and its success brings the recorded ranges back.
 func TestRelayCacheContinuationFailureFailsTheTransfer(t *testing.T) {
+	for _, code := range []int{
+		http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests,
+		http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
+	} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			src := mediaBody(200 << 10)
+			o := newRangeOrigin(t, src)
+			r, u := cachedRelay(t, o, 64<<20)
+			recordFirst32K(t, u, src)
+			var failed atomic.Bool
+			o.mu.Lock()
+			o.serve = func(w http.ResponseWriter, req *http.Request, body []byte) {
+				if req.Header.Get("Range") == "bytes=32768-" && !failed.Swap(true) {
+					http.Error(w, "busy", code)
+					return
+				}
+				http.ServeContent(w, req, "", time.Time{}, bytes.NewReader(body))
+			}
+			o.mu.Unlock()
+			began := time.Now()
+			if _, _, err := cacheGet(t, u, "bytes=0-"); err == nil {
+				t.Fatal("GET with a failing continuation: no error, want an aborted transfer")
+			}
+			if f, ok := r.failureSince(u, began); !ok || !strings.Contains(f.reason, strconv.Itoa(code)) {
+				t.Errorf("failure recorded = %+v, %v; want the upstream %d", f, ok, code)
+			}
+			before := len(o.requests())
+			mustCacheGet(t, u, "bytes=0-32767", src[:32768])
+			if n := len(o.requests()); n != before+1 {
+				t.Fatalf("after a failed continuation the next read went upstream %d times, want 1 (suspended)", n-before)
+			}
+			mustCacheGet(t, u, "bytes=0-32767", src[:32768])
+			if n := len(o.requests()); n != before+1 {
+				t.Errorf("once the host answered, a recorded read went upstream %d times, want 0 (cache back on)", n-before-1)
+			}
+		})
+	}
+}
+
+// While the host is down nothing is answered from memory, whichever read saw
+// it fail: a header from memory would let ffmpeg open a source with no data
+// behind it. The recorded ranges are used again after one good answer.
+func TestRelayCacheIsSuspendedWhileTheHostIsDown(t *testing.T) {
+	src := mediaBody(200 << 10)
+	o := newRangeOrigin(t, src)
+	_, u := cachedRelay(t, o, 64<<20)
+	recordFirst32K(t, u, src)
+	o.mu.Lock()
+	o.serve = func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}
+	o.mu.Unlock()
+	// A data read at a new offset sees the failure first (a miss).
+	if resp, _, _ := cacheGet(t, u, "bytes=50000-"); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("data read: status %d, want the host's 503", resp.StatusCode)
+	}
+	for i := range 2 {
+		if resp, _, _ := cacheGet(t, u, "bytes=0-32767"); resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("recorded read %d while the host is down: status %d, want its 503", i+1, resp.StatusCode)
+		}
+	}
+	o.mu.Lock()
+	o.serve = nil
+	o.mu.Unlock()
+	mustCacheGet(t, u, "bytes=60000-", src[60000:]) // the host is back
+	before := len(o.requests())
+	mustCacheGet(t, u, "bytes=0-32767", src[:32768])
+	if n := len(o.requests()); n != before {
+		t.Errorf("a recorded read once the host is back went upstream %d times, want 0", n-before)
+	}
+}
+
+// A source can start failing while a hit waits to fetch what follows it. If
+// that fetch then succeeds, it ends the suspension like any other good read.
+// Both turns are logged once, with the reason.
+func TestRelayCacheContinuationEndsASuspension(t *testing.T) {
+	logs := captureLogs(t)
+	src := mediaBody(200 << 10)
+	o := newRangeOrigin(t, src)
+	r, u := cachedRelay(t, o, 64<<20)
+	recordFirst32K(t, u, src)
+	token := u[strings.LastIndex(u, "/")+1:]
+	o.mu.Lock()
+	o.serve = func(w http.ResponseWriter, req *http.Request, body []byte) {
+		for range 2 {
+			r.storeFailure(token, relayFailure{reason: "upstream returned 503"})
+		}
+		http.ServeContent(w, req, "", time.Time{}, bytes.NewReader(body))
+	}
+	o.mu.Unlock()
+	mustCacheGet(t, u, "bytes=0-", src)
+	before := len(o.requests())
+	mustCacheGet(t, u, "bytes=0-32767", src[:32768])
+	if n := len(o.requests()); n != before {
+		t.Errorf("after a good continuation a recorded read went upstream %d times, want 0", n-before)
+	}
+	for _, want := range []string{`suspended for a source" component=media reason="upstream returned 503"`, `resumed for a source"`} {
+		if n := strings.Count(logs.String(), want); n != 1 {
+			t.Errorf("%q logged %d times, want once:\n%s", want, n, logs)
+		}
+	}
+}
+
+// A success that isn't the range asked for still turns the cache off: what
+// the URL now serves can't be matched to the recorded bytes.
+func TestRelayCacheContinuationWithoutTheRangeTurnsItOff(t *testing.T) {
 	src := mediaBody(200 << 10)
 	o := newRangeOrigin(t, src)
 	r, u := cachedRelay(t, o, 64<<20)
@@ -586,7 +695,7 @@ func TestRelayCacheContinuationFailureFailsTheTransfer(t *testing.T) {
 	o.mu.Lock()
 	o.serve = func(w http.ResponseWriter, req *http.Request, body []byte) {
 		if req.Header.Get("Range") == "bytes=32768-" {
-			http.Error(w, "busy", http.StatusServiceUnavailable)
+			_, _ = w.Write(body)
 			return
 		}
 		http.ServeContent(w, req, "", time.Time{}, bytes.NewReader(body))
@@ -594,15 +703,15 @@ func TestRelayCacheContinuationFailureFailsTheTransfer(t *testing.T) {
 	o.mu.Unlock()
 	began := time.Now()
 	if _, _, err := cacheGet(t, u, "bytes=0-"); err == nil {
-		t.Fatal("GET with a failing continuation: no error, want an aborted transfer")
+		t.Fatal("GET with a 200 continuation: no error, want an aborted transfer")
 	}
-	if f, ok := r.failureSince(u, began); !ok || !strings.Contains(f.reason, "503") {
-		t.Errorf("failure recorded = %+v, %v; want the upstream 503", f, ok)
+	if f, ok := r.failureSince(u, began); !ok || !strings.Contains(f.reason, "changed") {
+		t.Errorf("failure recorded = %+v, %v; want a changed upstream", f, ok)
 	}
 	before := len(o.requests())
 	mustCacheGet(t, u, "bytes=0-32767", src[:32768])
 	if n := len(o.requests()); n != before+1 {
-		t.Errorf("after a failed continuation the next read went upstream %d times, want 1 (cache off)", n-before)
+		t.Errorf("the next read went upstream %d times, want 1 (cache off)", n-before)
 	}
 }
 
