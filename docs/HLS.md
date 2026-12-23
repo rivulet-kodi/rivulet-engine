@@ -318,6 +318,12 @@ those reads itself:
   changed still turns the cache off, at the latest on the first read that
   gets a `206` with the new length. The turn-off is logged at `info` with
   what changed.
+- **When the source fails.** An error status, a failed fetch or a broken
+  body is not a difference: the recorded ranges are kept, but nothing is
+  answered from them until an upstream read succeeds and matches. Both are
+  logged at `info`, the first with the reason. A segment that was being read
+  is answered `502` or `504` if the failure shows in it (see
+  [Segment checks](#segment-checks)), as when `ffmpeg` can't open the source.
 - **Lifetime.** Ranges belong to the relay token, one per upstream URL, so
   sessions of the same URL share them, and go with the token.
 
@@ -333,6 +339,14 @@ video that starts late or ends early, no audio, or an `ffmpeg` input error
 (such as "Stream ends prematurely") is served for that request but not
 cached, so the next request transcodes it again; preparation reports it as
 `u` with the reason.
+
+With the relay cache on, such a segment fails instead (`502` or `504`) when
+the source answered a read with an error, or not at all, while the segment was
+transcoded: its header came from memory and little or nothing else did. A
+read that broke off part way doesn't count, so that a source which always
+breaks off at the same place can be played past it. A segment without
+video whose `ffmpeg` logged no input error first gets its retry with a longer
+input seek, if it has one: the failed read may have been another segment's.
 
 `RIVULET_HLS_SMALL_SEGMENT_PERCENT` (off by default) adds a size check for a
 segment those checks pass but that came from another object: a host that
