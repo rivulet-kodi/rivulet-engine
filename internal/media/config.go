@@ -99,6 +99,11 @@ type HLSConfig struct {
 	// --- audio ---
 	AudioChannels int    // -ac (RIVULET_TRANSCODE_AUDIO_CHANNELS)
 	AudioBitrate  string // -b:a (RIVULET_TRANSCODE_AUDIO_BITRATE)
+	// SeamlessAudio cuts every segment's audio from one common row of AAC
+	// frames, each encoded between its real neighbours, so segments join
+	// without a gap or an overlap (RIVULET_HLS_SEAMLESS_AUDIO; see
+	// seamless.go). Off by default: each segment is encoded on its own.
+	SeamlessAudio bool
 
 	// --- concurrency / hardware ---
 	SegmentConcurrency int    // concurrent ffmpeg segment jobs; 0 resolves to runtime.NumCPU() (RIVULET_TRANSCODE_CONCURRENCY)

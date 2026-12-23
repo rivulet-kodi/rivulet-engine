@@ -44,6 +44,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -269,7 +270,8 @@ func (m *hlsManager) sessionConfig(c persistedConfig) (sessionConfig, error) {
 // a restored session whose pre-roll changed (RIVULET_HLS_SEEK_PREROLL, for
 // an indexed container) is re-transcoded rather than mixing segments. It
 // is appended only when it differs from the full margin, so the
-// fingerprint of every session at the default is unchanged.
+// fingerprint of every session at the default is unchanged. So is
+// seamless audio, whose segments don't join up with the others.
 func (m *hlsManager) outputFingerprint(tc sessionConfig, pre preRollPlan) string {
 	fp := fmt.Sprintf(
 		"v%d seg=%s gop=%d b:v=%s maxrate=%s bufsize=%s max=%dx%d x264=%s crf=%d nvenc=%s qsv=%s vaapi_qp=%d ac=%d b:a=%s",
@@ -280,6 +282,9 @@ func (m *hlsManager) outputFingerprint(tc sessionConfig, pre preRollPlan) string
 	)
 	if pre.first != fullPreRoll {
 		fp += " preroll=" + ftoa(pre.first)
+	}
+	if m.seamless {
+		fp += " audio=seamless"
 	}
 	return fp
 }
@@ -357,6 +362,15 @@ func (m *hlsManager) persistSession(id string, s *hlsSession) {
 		return
 	}
 	s.mu.RLock()
+	audioStreams := s.audioStreams
+	if !m.seamless {
+		// Only seamless audio uses StartTime, and an engine from before it
+		// deletes a session whose session.json has a field it doesn't know.
+		audioStreams = slices.Clone(audioStreams)
+		for i := range audioStreams {
+			audioStreams[i].StartTime = 0
+		}
+	}
 	rec := persistedSession{
 		Version:     sessionFormatVersion,
 		ID:          id,
@@ -365,7 +379,7 @@ func (m *hlsManager) persistSession(id string, s *hlsSession) {
 		Config:      configToPersisted(s.tc),
 		Probe: persistedProbe{
 			Duration:        s.duration,
-			AudioStreams:    s.audioStreams,
+			AudioStreams:    audioStreams,
 			SubtitleStreams: s.subtitleStreams,
 			HighBitDepth:    s.highBitDepth,
 			Width:           s.srcWidth,
