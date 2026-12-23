@@ -59,6 +59,9 @@ type audioStream struct {
 	Language  string // tags.language (BCP-47, may be empty)
 	Title     string // tags.title (may be empty)
 	IsDefault bool   // disposition.default != 0
+	// StartTime is where the track starts, in seconds after the start of the
+	// media (which is what ffmpeg's timestamps count from); 0 if unknown.
+	StartTime float64 `json:",omitempty"`
 }
 
 // subtitleStream describes one text-based subtitle track discovered by ffprobe.
@@ -192,6 +195,9 @@ type hlsManager struct {
 	// cfg.Tonemap when ffmpeg has the required filters, else "" (off). Set
 	// once in newHLS and read-only thereafter, like enc.
 	tonemap string
+	// seamless is cfg.SeamlessAudio when ffmpeg has the bitstream filters
+	// for it, else false. Set once in newHLS and read-only thereafter.
+	seamless bool
 	// settings is consulted at session-creation time (StartHLS) and on every
 	// transcode-slot acquisition to apply live /settings overrides (issue
 	// #20 "Related"). May be nil (no /settings integration; env defaults
@@ -413,6 +419,7 @@ func newHLS(selfBase string, cfg HLSConfig, settings SettingsSource) *hlsManager
 		enc:        enc,
 		cfg:        cfg,
 		tonemap:    tonemap,
+		seamless:   resolveSeamlessAudio(cfg.SeamlessAudio, bsfHelp),
 		settings:   settings,
 		sessions:   map[string]*hlsSession{},
 		probeCache: map[string]probeCacheEntry{},
@@ -536,6 +543,7 @@ func parseProbeOutput(out []byte) probeMediaResult {
 	var r struct {
 		Format struct {
 			Duration   string `json:"duration"`
+			StartTime  string `json:"start_time"`
 			FormatName string `json:"format_name"`
 		} `json:"format"`
 		Streams []struct {
@@ -548,6 +556,7 @@ func parseProbeOutput(out []byte) probeMediaResult {
 			Width     int    `json:"width"`
 			Height    int    `json:"height"`
 			Duration  string `json:"duration"`
+			StartTime string `json:"start_time"`
 			// Colour metadata, used to detect HDR (PQ/HLG) sources.
 			ColorTransfer  string `json:"color_transfer"`
 			ColorPrimaries string `json:"color_primaries"`
@@ -592,6 +601,7 @@ func parseProbeOutput(out []byte) probeMediaResult {
 				Language:  st.Tags.Language,
 				Title:     st.Tags.Title,
 				IsDefault: st.Disposition.Default != 0,
+				StartTime: trackStart(st.StartTime, r.Format.StartTime),
 			})
 		case "video":
 			// Detect 10/12-bit sources:
@@ -648,6 +658,19 @@ func parseProbeOutput(out []byte) probeMediaResult {
 		isTS: strings.Contains(r.Format.FormatName, "mpegts"), color: color,
 		seekIndexed: isSeekIndexed(r.Format.FormatName),
 	}
+}
+
+// trackStart returns how long after the start of the media a stream starts,
+// given both start times as ffprobe prints them (seconds; "N/A" or nothing
+// if unknown, in which case it returns 0).
+func trackStart(stream, format string) float64 {
+	s, serr := strconv.ParseFloat(stream, 64)
+	f, ferr := strconv.ParseFloat(format, 64)
+	d := s - f
+	if serr != nil || ferr != nil || math.IsNaN(d) || math.Abs(d) > maxSegIdx*segDur {
+		return 0
+	}
+	return d
 }
 
 // doviFromSideData fills c's Dolby Vision fields from a stream's
@@ -1546,6 +1569,10 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 	hasVideo, videoEnd := s.hasVideo, s.videoEnd
 	preRolls := m.segPreRollPlan(s.isTS, s.seekIndexed)
 	hasAudio := len(s.audioStreams) > 0
+	var audioStart float64
+	if audioIdx >= 0 && audioIdx < len(s.audioStreams) {
+		audioStart = s.audioStreams[audioIdx].StartTime
+	}
 	color := s.color
 	tc := s.tc
 	s.mu.RUnlock()
@@ -1631,6 +1658,7 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 	job := segmentJob{
 		kind:         kind,
 		audioIdx:     audioIdx,
+		audioStart:   audioStart,
 		inputURL:     inputURL,
 		protoWL:      protoWL,
 		start:        start,
@@ -1803,6 +1831,7 @@ func classifySegmentError(ctx, dctx context.Context, rl *mediaRelay, inputURL st
 type segmentJob struct {
 	kind              segKind
 	audioIdx          int
+	audioStart        float64 // audioStream.StartTime of the track used
 	inputURL, protoWL string
 	start, dur        float64
 	highBitDepth      bool
@@ -1831,6 +1860,15 @@ func hybridSeek(start, preRoll float64) (inputSeek, outputSeek float64) {
 func (m *hlsManager) buildSegmentArgs(j segmentJob, enc hwEncoder, preRoll float64, out string) []string {
 	kind, audioIdx, start, dur := j.kind, j.audioIdx, j.start, j.dur
 	inputSeek, outputSeek := hybridSeek(start, preRoll)
+	seamless := m.seamless && kind != segVideoOnly
+	cut := cutAudio(start, dur)
+	if seamless {
+		inputSeek = cut.inputSeek(inputSeek)
+		outputSeek = start - inputSeek
+		if kind == segAudioOnly {
+			outputSeek = 0 // the audio filter cuts to the sample
+		}
+	}
 	// Per-attempt tone-map plan: trimStart tracks this attempt's own
 	// outputSeek, since preRoll (and so outputSeek) can differ between
 	// the first attempt and a longer-pre-roll retry (see transcodeChecked).
@@ -1855,6 +1893,9 @@ func (m *hlsManager) buildSegmentArgs(j segmentJob, enc hwEncoder, preRoll float
 	// Hybrid seek: coarse input seek (keyframe-aligned) before -i, then
 	// fine output seek for the residual after -i.
 	if inputSeek > 0 {
+		if seamless {
+			a = append(a, "-noaccurate_seek") // whole audio frames: see snapFrames
+		}
 		a = append(a, "-ss", ftoa(inputSeek))
 	}
 	a = append(a, "-protocol_whitelist", j.protoWL, "-i", j.inputURL)
@@ -1877,24 +1918,32 @@ func (m *hlsManager) buildSegmentArgs(j segmentJob, enc hwEncoder, preRoll float
 
 	// ── Video encoding (segMuxed and segVideoOnly) ────────────────────────
 	if kind != segAudioOnly {
-		a = append(a, videoEncodeArgs(enc.codec, j.highBitDepth, j.outW, j.outH, j.scaled, j.tc, m.cfg, rtm)...)
+		v := videoEncodeArgs(enc.codec, j.highBitDepth, j.outW, j.outH, j.scaled, j.tc, m.cfg, rtm)
+		if seamless {
+			v = cutVideo(v, outputSeek+dur)
+		}
+		a = append(a, v...)
 	}
 
 	// ── Audio encoding (segMuxed and segAudioOnly) ────────────────────────
 	// aresample=async=1:first_pts=0 realigns audio to presentation timestamps
 	// after a seek; apad pads short final segments to prevent under-runs.
-	switch kind {
-	case segMuxed:
+	// Seamless audio does both too, on its own cut (see seamless.go).
+	if kind != segVideoOnly {
+		af := "aresample=async=1:first_pts=0,apad"
+		if seamless {
+			af = cut.filter(inputSeek, outputSeek, j.audioStart)
+		}
 		a = append(a,
 			"-c:a", "aac", "-ac", strconv.Itoa(m.cfg.AudioChannels), "-b:a", m.cfg.AudioBitrate,
-			"-af", "aresample=async=1:first_pts=0,apad",
-			"-sn", // drop subtitle streams from the output
+			"-af", af,
 		)
-	case segAudioOnly:
-		a = append(a,
-			"-c:a", "aac", "-ac", strconv.Itoa(m.cfg.AudioChannels), "-b:a", m.cfg.AudioBitrate,
-			"-af", "aresample=async=1:first_pts=0,apad",
-		)
+		if seamless {
+			a = append(a, "-bsf:a", cut.bitstreamFilter())
+		}
+	}
+	if kind == segMuxed {
+		a = append(a, "-sn") // drop subtitle streams from the output
 	}
 
 	// ── Output mux ────────────────────────────────────────────────────────
@@ -1905,14 +1954,18 @@ func (m *hlsManager) buildSegmentArgs(j segmentJob, enc hwEncoder, preRoll float
 	// -t dur (output):   CRITICAL for audio paths — terminates the apad filter
 	//   which would otherwise pad indefinitely in audio-only segments (no video
 	//   reference to signal EOF). Also acts as a safety ceiling for all paths.
+	//   Not with seamless audio, whose filters end both streams themselves.
 	a = append(a,
 		"-output_ts_offset", ftoa(start),
 		"-muxdelay", "0",
-		"-t", ftoa(dur),
+	)
+	if !seamless {
+		a = append(a, "-t", ftoa(dur))
+	}
+	return append(a,
 		"-mpegts_copyts", "1",
 		"-f", "mpegts", out,
 	)
-	return a
 }
 
 // provSeq numbers provisional (served-but-uncached) segment files so

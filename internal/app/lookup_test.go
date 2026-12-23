@@ -292,6 +292,15 @@ func TestEnvTonemap(t *testing.T) {
 	}
 }
 
+func TestHLSConfigSeamlessAudio(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "off": false, "1": true, "on": true} {
+		env := map[string]string{"RIVULET_HLS_SEAMLESS_AUDIO": v}
+		if got := hlsConfig(MapLookup(env)).SeamlessAudio; got != want {
+			t.Errorf("RIVULET_HLS_SEAMLESS_AUDIO=%q: SeamlessAudio = %v, want %v", v, got, want)
+		}
+	}
+}
+
 func TestHLSConfigSmallSegmentPercent(t *testing.T) {
 	cases := map[string]int{"": 0, "0": 0, "25": 25, "50": 50, "90": 50, "-5": 0, "junk": 0}
 	for v, want := range cases {

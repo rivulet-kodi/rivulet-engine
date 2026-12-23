@@ -325,6 +325,56 @@ An answer from memory is sniffed at its own offset, as an upstream response
 would be, and every upstream request, continuations included, goes through
 the same client as without the cache.
 
+## Seamless audio
+
+Every segment is a separate `ffmpeg` run, so its audio is a separate AAC
+encode. An AAC encoder starts with a frame (1024 samples, 21 ms) of lead-in,
+and 4 s is 187.5 frames at 48 kHz, so by default a segment holds 189 frames,
+4.032 s: its lead-in covers the end of the segment before, which is heard as
+a click or a short drop-out every 4 s.
+
+With `RIVULET_HLS_SEAMLESS_AUDIO=1` all segments cut one common row of
+frames, counted from the start of the media, and each carries the frames that
+start in it: 187 or 188. `ffmpeg` encodes from 8 frames before the first of
+them to one frame after the last, so each frame kept is encoded between its
+real neighbours, and drops the rest. Joined, the segments decode like one
+encode of the whole track, as far as the source's timestamps allow.
+
+- **The segment's edges.** Its audio starts up to a frame after the segment
+  does, and ends up to a frame after the next one starts. Playlists don't
+  change.
+- **48 kHz.** Every source is resampled to it: the row of frames has to be the
+  same for the whole session.
+- **Kept sessions** (`RIVULET_HLS_PERSIST`). Segments made with and without the
+  option don't join up, so switching it either way discards the sessions kept
+  from before.
+- **Rounded timestamps.** Matroska keeps whole milliseconds, but an AAC frame
+  lasts 21.33, so two segments could disagree by up to 1 ms about where the
+  audio is. Frames are moved back onto the track's own row to correct that. It
+  isn't corrected after a gap in the track that isn't a whole number of
+  frames, nor in formats with very short or varying frames (TrueHD, Vorbis),
+  which are up to 0.3 ms off: no gap, but it can soften a steady tone for a
+  few milliseconds.
+- **A stored encoder delay** (Opus; AC-3 and E-AC-3 as `ffmpeg` writes them).
+  In Matroska `ffmpeg` applies it to the sample at the start of the file, but
+  rounded to a millisecond after a seek, so one join, the first whose segment
+  isn't read from the start of the source, is up to 1 ms off.
+- **A change of audio format inside a segment** (stereo to 5.1 in a broadcast
+  recording). `ffmpeg` starts its audio filter over there, so the rest of that
+  segment is out of place, with or without the option.
+- **Audio and video in one segment** (sources with one audio track). The input
+  is opened about 0.2 s earlier than the segment needs, and the video is ended
+  by a filter instead of `-t`. At 23.976 fps `-t` can cut a segment's last
+  frame; this doesn't, so such a segment can have one frame more than
+  without the option.
+- **The first segment.** `ffmpeg` moves a muxed first segment to keep the
+  timestamps of a video with B-frames positive, with or without the option,
+  so its join with the second one isn't seamless.
+- **`ffmpeg`.** Needs the `noise` (with `drop`) and `setts` bitstream filters.
+  The engine checks once at start; without them it logs a warning and leaves
+  the option off. If the check itself fails, the option stays on, with a
+  warning. Tested with 6.1 and 9.0.2.
+
 ## Segment checks
 
 `ffmpeg` can exit 0 and still write a broken segment, so each transcoded
