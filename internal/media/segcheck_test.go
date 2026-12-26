@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rivulet-kodi/rivulet-engine/internal/types"
 )
 
 // ── synthetic MPEG-TS builder ────────────────────────────────────────────────
@@ -824,4 +827,149 @@ func TestTranscodeSegmentShutdownRefusesRetry(t *testing.T) {
 			t.Errorf("ffmpeg ran %d times, want 1 (the retry must be refused)", n)
 		}
 	})
+}
+
+func TestLostToSource(t *testing.T) {
+	const inputErr = "Stream ends prematurely"
+	missing := segVerdict{reason: "no video frames", videoMissing: true}
+	short := segVerdict{reason: "video ends 2.50s before the segment end"}
+	for _, tc := range []struct {
+		name     string
+		partial  bool
+		v        segVerdict
+		inputErr string
+		want     bool
+	}{
+		{"no answer, nothing shows: ffmpeg got its data another way", false, segVerdict{}, "", false},
+		{"no answer, no video", false, missing, inputErr, true},
+		{"no answer, video cut short", false, short, inputErr, true},
+		{"no answer, padded audio hides it", false, segVerdict{}, inputErr, true},
+		{"broken off, no video", true, missing, inputErr, false},
+		{"broken off, most of it there", true, short, inputErr, false},
+		{"broken off, padded audio", true, segVerdict{}, inputErr, false},
+	} {
+		if got := lostToSource(relayFailure{partial: tc.partial}, tc.v, tc.inputErr); got != tc.want {
+			t.Errorf("%s: lost = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestTranscodeSegmentLostToSource runs a segment whose source fails while a
+// PATH-shim ffmpeg reads it: ffmpeg exits 0 with padded audio alone. With the
+// relay cache on the segment fails as the source's; with it off, or without
+// a failure, it is served uncached as before.
+func TestTranscodeSegmentLostToSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH-shim ffmpeg stub is a /bin/sh script")
+	}
+	for _, tc := range []struct {
+		name    string
+		cache   int64
+		fail    *relayFailure
+		wantErr error
+	}{
+		{"cache on, no answer", 1 << 20, &relayFailure{reason: "upstream returned 503"}, types.ErrHLSSourceFailed},
+		{"cache on, timed out", 1 << 20, &relayFailure{reason: "upstream timed out", timeout: true}, types.ErrHLSSegmentTimeout},
+		{"cache on, broken off with no video", 1 << 20, &relayFailure{reason: "upstream body ended early", partial: true}, nil},
+		{"cache on, no failure", 1 << 20, nil, nil},
+		{"cache off", 0, &relayFailure{reason: "upstream returned 503"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fixture, started, goOn := filepath.Join(dir, "fixture.ts"), filepath.Join(dir, "started"), filepath.Join(dir, "go")
+			if err := os.WriteFile(fixture, segTS(0, 0, 4), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			script := "#!/bin/sh\nfor a; do out=$a; done\n: > \"" + started + "\"\n" +
+				"while [ ! -e \"" + goOn + "\" ]; do sleep 0.02; done\n" +
+				"echo 'Stream ends prematurely at 5, should be 10' >&2\ncp \"" + fixture + "\" \"$out\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "ffmpeg"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			globalRelay.setCacheBytes(tc.cache)
+			t.Cleanup(func() { globalRelay.setCacheBytes(0) })
+
+			m := newTestHLSManager(t)
+			m.selfBase = "http://127.0.0.1:11470"
+			s := injectSession(t, m, "lost")
+			s.mediaURL = m.selfBase + testSelfPath
+			s.hasVideo = true
+			input, _, err := relayInput(s.mediaURL, m.selfBase)
+			if err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				for !dirExists(started) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if tc.fail != nil {
+					globalRelay.storeFailure(input[strings.LastIndex(input, "/r/")+len("/r/"):], *tc.fail)
+				}
+				_ = os.WriteFile(goOn, nil, 0o600)
+			}()
+			p, err := m.transcodeSegment(context.Background(), s, 0, segMuxed, 0, segLive)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("transcode: %q, %v; want error %v", p, err, tc.wantErr)
+			}
+			if tc.wantErr == nil && !dirExists(p) {
+				t.Errorf("served path %q does not exist", p)
+			}
+			if left, _ := filepath.Glob(filepath.Join(s.dir, "seg0.ts*")); tc.wantErr != nil && len(left) != 0 {
+				t.Errorf("a lost segment left %q behind", left)
+			}
+		})
+	}
+}
+
+// TestTranscodeSegmentRepairedDespiteAnotherFailure: a read of the same source
+// fails, for another segment, while this one comes out without video and
+// without an input error of its own. It still gets the longer pre-roll, which
+// repairs it.
+func TestTranscodeSegmentRepairedDespiteAnotherFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH-shim ffmpeg stub is a /bin/sh script")
+	}
+	const n = 5
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	for name, b := range map[string][]byte{"empty.ts": segTS(0, 0, 4), "full.ts": segTS(96, n*segDur, 4)} {
+		if err := os.WriteFile(path(name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/bin/sh\nfor a; do out=$a; done\n" +
+		"if [ -e \"" + path("started") + "\" ]; then cp \"" + path("full.ts") + "\" \"$out\"; exit 0; fi\n" +
+		": > \"" + path("started") + "\"\nwhile [ ! -e \"" + path("go") + "\" ]; do sleep 0.02; done\n" +
+		"cp \"" + path("empty.ts") + "\" \"$out\"\n"
+	if err := os.WriteFile(path("ffmpeg"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	globalRelay.setCacheBytes(1 << 20)
+	t.Cleanup(func() { globalRelay.setCacheBytes(0) })
+
+	m := newTestHLSManager(t)
+	m.selfBase = "http://127.0.0.1:11470"
+	s := injectSession(t, m, "repair")
+	s.mediaURL = m.selfBase + testSelfPath
+	s.hasVideo, s.isTS = true, true // MPEG-TS has a longer pre-roll to retry with
+	input, _, err := relayInput(s.mediaURL, m.selfBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for !dirExists(path("started")) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		globalRelay.storeFailure(input[strings.LastIndex(input, "/r/")+len("/r/"):], relayFailure{reason: "upstream returned 503"})
+		_ = os.WriteFile(path("go"), nil, 0o600)
+	}()
+	p, err := m.transcodeSegment(context.Background(), s, n, segMuxed, 0, segLive)
+	if err != nil {
+		t.Fatalf("transcode: %v; want the segment repaired", err)
+	}
+	if want := filepath.Join(s.dir, fmt.Sprintf("seg%d.ts", n)); p != want {
+		t.Errorf("served %q, want the repaired segment cached as %q", p, want)
+	}
 }

@@ -98,6 +98,9 @@ type relayFailure struct {
 	at      time.Time
 	reason  string
 	timeout bool
+	// partial: the read broke off after its answer had begun, so ffmpeg may
+	// have got most of what it wanted. Any other failed read gave it nothing.
+	partial bool
 }
 
 // mediaRelay is a loopback-only HTTP proxy that sits between ffmpeg/ffprobe
@@ -417,7 +420,7 @@ func (r *mediaRelay) recordFailure(req *http.Request, token, reason string, time
 	if req.Context().Err() != nil {
 		return
 	}
-	r.storeFailure(token, reason, timeout)
+	r.storeFailure(token, relayFailure{reason: reason, timeout: timeout})
 }
 
 // recordStatusFailure records resp's status as an upstream failure for token
@@ -432,12 +435,15 @@ func (r *mediaRelay) recordStatusFailure(req *http.Request, token string, resp *
 	return true
 }
 
-// storeFailure records an upstream failure for token unconditionally.
-func (r *mediaRelay) storeFailure(token, reason string, timeout bool) {
+// storeFailure records an upstream failure for token unconditionally, and
+// suspends the relay cache for it.
+func (r *mediaRelay) storeFailure(token string, f relayFailure) {
+	f.at = time.Now()
+	r.cache.suspend(token, f.reason)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if el, ok := r.tokens[token]; ok {
-		el.Value.(*relayEntry).fail = relayFailure{at: time.Now(), reason: reason, timeout: timeout}
+		el.Value.(*relayEntry).fail = f
 	}
 }
 

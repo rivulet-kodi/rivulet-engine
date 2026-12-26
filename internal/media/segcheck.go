@@ -128,6 +128,26 @@ func judgeSegment(got tsCounts, want segExpect) segVerdict {
 	return segVerdict{}
 }
 
+// errSegmentLost: see lostToSource.
+var errSegmentLost = errors.New("source failed while the segment was read")
+
+// lostToSource reports whether a segment that ffmpeg finished is to be
+// answered as failed, because the source failed (f) while it was read and the
+// segment shows it. v is the verdict on its content and inputErr the input
+// failure ffmpeg logged, if any: with neither, ffmpeg got its data another
+// way and the segment is good. ffmpeg pads the audio, so a segment with no
+// data behind it is full length, and its client would play it as a gap
+// instead of asking again.
+//
+// A read that broke off part way doesn't count: it leaves the same segment
+// with the relay cache or without it, and a source can break off at the same
+// place every time. The segments that read across that place, which with the
+// pre-roll include some that start after it, are served uncached as they are,
+// so that playback gets past them.
+func lostToSource(f relayFailure, v segVerdict, inputErr string) bool {
+	return !f.partial && (v.reason != "" || inputErr != "")
+}
+
 // smallSegMinSiblings is how many of the session's cached full-length video
 // segments the size check needs before it judges one (HLSConfig.
 // SmallSegmentPercent): 16 s of video, so the median is not one scene's.
@@ -196,6 +216,13 @@ type preRollPlan struct {
 	first, retry float64
 }
 
+// retries reports whether a segment starting at start (seconds) with missing
+// or late video is worth a second attempt: the plan has a longer pre-roll,
+// and it moves the input seek.
+func (p preRollPlan) retries(start float64) bool {
+	return p.retry > p.first && start > p.first
+}
+
 // segPreRollPlan picks a session's pre-rolls from its container:
 //
 //   - indexed (isSeekIndexed) with HLSConfig.SeekPreroll below the full
@@ -235,7 +262,8 @@ func (m *hlsManager) indexedPreRoll() float64 {
 // must not be cached:
 //
 //   - encode or inspect error on the first attempt: returned as-is (ffmpeg
-//     failed, or the output is unusable).
+//     failed, the output is unusable, or the source failed under it, see
+//     lostToSource).
 //   - clean segment: (path, "", nil) — cache it.
 //   - suspicious segment: (path, reason, nil) — serve it, don't cache it.
 //
@@ -276,7 +304,7 @@ func transcodeChecked(ctx context.Context, name string, start float64, pre preRo
 		return paths[0], "", nil
 	}
 	retry := "not applicable"
-	if v.videoMissing && pre.retry > pre.first && start > pre.first && ctx.Err() == nil {
+	if v.videoMissing && pre.retries(start) && ctx.Err() == nil {
 		v2, err := attempt(pre.retry, paths[1])
 		switch {
 		case err == nil && v2.reason == "":
