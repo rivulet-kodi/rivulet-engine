@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -64,6 +65,7 @@ func newTestPersistManagerSelf(t *testing.T, workDir string, cfg HLSConfig, sett
 		persist:     true,
 		persistLock: lock,
 		selfBase:    selfBase,
+		seamless:    cfg.SeamlessAudio,
 	}
 	t.Cleanup(m.CloseHLS)
 	m.loadPersisted()
@@ -320,6 +322,48 @@ func TestHLSPersistRoundTrip(t *testing.T) {
 	m2.mu.Unlock()
 	if s.tc != m2.effectiveSessionConfig(sessionOverrides{}) || !s.highBitDepth || s.srcWidth != 640 || s.srcHeight != 360 || s.multiAudio {
 		t.Errorf("restored session state mismatch: %+v", s)
+	}
+}
+
+// TestHLSPersistAudioStart: seamless audio needs a late track's start again
+// after a restart. Without the option it must not reach session.json: an
+// engine from before the field existed deletes a session that has it.
+func TestHLSPersistAudioStart(t *testing.T) {
+	for _, seamless := range []bool{false, true} {
+		t.Run(fmt.Sprintf("seamless=%v", seamless), func(t *testing.T) {
+			work := t.TempDir()
+			cfg := HLSConfig{SeamlessAudio: seamless}
+			m1 := newTestPersistManager(t, work, cfg, nil)
+			dir := seedPersistedSessionWith(t, m1, "late", time.Now(), func(s *hlsSession) {
+				s.audioStreams = []audioStream{{Index: 1, CodecName: "aac"}, {Index: 2, CodecName: "aac", StartTime: 0.044}}
+			})
+			data, err := os.ReadFile(filepath.Join(dir, sessionFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(data), "StartTime"); got != seamless {
+				t.Errorf("StartTime in session.json: %v, want %v: %s", got, seamless, data)
+			}
+			m1.mu.Lock()
+			live := m1.sessions["late"].audioStreams[1].StartTime
+			m1.mu.Unlock()
+			if live != 0.044 {
+				t.Errorf("writing the session changed its StartTime to %v", live)
+			}
+			m1.CloseHLS()
+
+			m2 := newTestPersistManager(t, work, cfg, nil)
+			m2.mu.Lock()
+			s := m2.sessions["late"]
+			m2.mu.Unlock()
+			want := 0.0
+			if seamless {
+				want = 0.044
+			}
+			if s == nil || len(s.audioStreams) != 2 || s.audioStreams[1].StartTime != want {
+				t.Errorf("restored session: %+v, want StartTime %v", s, want)
+			}
+		})
 	}
 }
 

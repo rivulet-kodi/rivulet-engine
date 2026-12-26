@@ -786,6 +786,7 @@ func hlsConfig(lookup Lookup) media.HLSConfig {
 
 		AudioChannels: envInt(lookup, "RIVULET_TRANSCODE_AUDIO_CHANNELS", d.AudioChannels),
 		AudioBitrate:  envBitrate(lookup, "RIVULET_TRANSCODE_AUDIO_BITRATE", d.AudioBitrate),
+		SeamlessAudio: envBool(lookup, "RIVULET_HLS_SEAMLESS_AUDIO", d.SeamlessAudio),
 
 		// 0 (unset) resolves to runtime.NumCPU() inside newHLS/HLSConfig.normalize.
 		SegmentConcurrency: envInt(lookup, "RIVULET_TRANSCODE_CONCURRENCY", 0),
