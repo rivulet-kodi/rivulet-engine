@@ -513,6 +513,10 @@ type memTorrent struct {
 	cursors map[*memCursor]struct{}
 	readPos int
 	closed  bool
+
+	// verified counts the pieces that have completed at least once, evicted
+	// since or not: what we have told peers we have. Guarded by store.mu.
+	verified int
 }
 
 // updateReadPosLocked recomputes readPos from the open cursors. Caller holds
@@ -719,6 +723,32 @@ func (mt *memTorrent) close() error {
 	return nil
 }
 
+// allVerifiedOnce reports whether every piece of ih has completed at least once,
+// so that peers take us for a seeder whatever has been evicted since.
+func (s *memStorage) allVerifiedOnce(ih metainfo.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mt := s.torrents[ih.HexString()]
+	return mt != nil && mt.verified == len(mt.pieces)
+}
+
+// evictedPieces returns the pieces of ih that completed and are gone.
+func (s *memStorage) evictedPieces(ih metainfo.Hash) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mt := s.torrents[ih.HexString()]
+	if mt == nil {
+		return nil
+	}
+	var out []int
+	for i := range mt.pieces {
+		if mp := mt.pieces[i].Load(); mp != nil && mp.verified && !mp.Completion().Complete {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // memPiece holds one piece's bytes in RAM. data and complete are guarded by mu;
 // key and lruIdx by store.mu; lastUsed is updated lock-free via atomic after
 // each successful read.
@@ -759,6 +789,10 @@ type memPiece struct {
 	key    int64
 	lruIdx int
 	pins   int
+
+	// verified is true once the piece has completed, and stays so when it is
+	// evicted (see memTorrent.verified). Guarded by store.mu.
+	verified bool
 
 	// evictedReads counts consecutive reads that found the piece non-resident
 	// in rapid succession (a retry spin), and evictedAt is when the last such
@@ -955,6 +989,10 @@ func (mp *memPiece) MarkComplete() error {
 	}
 	mp.complete = true
 	mp.mu.Unlock()
+	if !mp.verified {
+		mp.verified = true
+		mp.mt.verified++
+	}
 	// A freshly verified piece is read-ahead until the reader reads it: it is
 	// keyed to be evicted after every consumed piece (see aheadKeyBase).
 	mp.lastUsed.Store(s.tick.Add(1))
