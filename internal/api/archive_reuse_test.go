@@ -665,9 +665,20 @@ func TestArchiveReuseOrLead_JoinsInFlightBuildAndSharesFailure(t *testing.T) {
 	}
 }
 
+// panicTransport panics on every request.
+type panicTransport string
+
+func (p panicTransport) RoundTrip(*http.Request) (*http.Response, error) { panic(string(p)) }
+
 // Even if building panics the flight is completed, so waiters are never stranded.
+// The panic is an explicit one: recovering a nil dereference can crash the whole
+// test binary on Windows (golang/go#81238).
 func TestArchiveBuildAndRegister_PanicStillCompletesFlight(t *testing.T) {
-	const key, sig = "panic-key", `{"sig":"p"}`
+	const key, sig, src, boom = "panic-key", `{"sig":"p"}`, "http://127.0.0.1/a.zip", "transport panic"
+	t.Setenv("RIVULET_ARCHIVE_ALLOW_PRIVATE", "1")
+	client := archiveDownloadClient
+	archiveDownloadClient = &http.Client{Transport: panicTransport(boom)}
+	t.Cleanup(func() { archiveDownloadClient = client })
 	t.Cleanup(func() {
 		archiveSessionsMu.Lock()
 		delete(archiveBuilds, archiveBuildKey{key, sig})
@@ -678,8 +689,12 @@ func TestArchiveBuildAndRegister_PanicStillCompletesFlight(t *testing.T) {
 		t.Fatal("expected to lead")
 	}
 	func() {
-		defer func() { _ = recover() }()
-		archiveBuildAndRegister("zip", key, sig, fl, nil, "x") // nil payload panics
+		defer func() {
+			if r := recover(); r != boom {
+				t.Errorf("recovered %v, want %q", r, boom)
+			}
+		}()
+		archiveBuildAndRegister("zip", key, sig, fl, &archivePayload{URL: src}, src)
 	}()
 	select {
 	case <-fl.done:
