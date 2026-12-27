@@ -242,6 +242,10 @@ type manager struct {
 	// when the in-RAM cache is on.
 	refetching sync.Map
 
+	// redialer reconnects to seeders that hung up although the bounded cache
+	// has evicted pieces. Only used when mem is set.
+	redialer peerRedialer
+
 	// purging tracks infohashes whose on-disk cache directory is mid-delete
 	// (RemoveEngine/RemoveAll/evict/evictIdle running os.RemoveAll outside
 	// m.mu — see beginPurge). EnsureEngine waits on the channel instead of
@@ -317,6 +321,7 @@ func (m *manager) refetchPiece(ih metainfo.Hash, piece int) <-chan struct{} {
 			return
 		}
 		e.t.Piece(piece).UpdateCompletion()
+		m.redialer.kick(ih)
 	}()
 	return done
 }
@@ -404,6 +409,21 @@ func New(cfg types.Config) (types.EngineManager, error) {
 		logging.For("engine").Info("disk piece cache", "path", cfg.CacheRoot, "file_io", fileIO)
 	}
 
+	// A bounded cache evicts pieces, but anacrolix goes on counting them as
+	// complete until one is read again. Once every piece has completed once it
+	// takes the torrent for finished and, by default, closes the connection to
+	// every seeder: a seek back into an evicted part then waits for data
+	// forever. Remote seeders hang up for the same reason; see peerRedialer.
+	var m *manager // set below, before any torrent (so any named peer) exists
+	if memStore != nil {
+		cc.DropMutuallyCompletePeers = false
+		cc.Callbacks.PeerConnClosed = func(c *torrent.PeerConn) {
+			if c.Torrent() != nil {
+				m.peerClosed(c)
+			}
+		}
+	}
+
 	// Bandwidth rate limiters — start unlimited; SetLimitFn() adjusts them live.
 	// We keep the *rate.Limiter pointers so we can call SetLimit/SetBurst without
 	// changing the pointer stored in cc (anacrolix does not allow pointer replacement
@@ -442,7 +462,7 @@ func New(cfg types.Config) (types.EngineManager, error) {
 		initTrackers(cfg.CacheRoot, cfg.TrackersMax, cfg.TrackersURL, cfg.BTProxy, done)
 	}
 
-	m := &manager{
+	m = &manager{
 		client:                     client,
 		cfg:                        cfg,
 		downLimiter:                downLimiter,
@@ -462,6 +482,7 @@ func New(cfg types.Config) (types.EngineManager, error) {
 	// set before any read can occur.
 	if memStore != nil {
 		memStore.refetch = m.refetchPiece
+		m.redialer.redial = m.redialPeers
 	}
 	return m, nil
 }
@@ -647,6 +668,7 @@ func (m *manager) GetEngine(infoHash string) (types.Engine, bool) {
 // after releasing m.mu.
 func (m *manager) beginPurge(ih string, e *engine) func() {
 	e.t.Drop()
+	m.redialer.forget(e.t.InfoHash())
 	delete(m.engines, ih)
 	done := make(chan struct{})
 	m.purging[ih] = done

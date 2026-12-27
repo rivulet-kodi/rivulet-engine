@@ -32,7 +32,10 @@ func newPayloadTorrent(t *testing.T, dir string, pieceLen int64, numPieces int) 
 	if err := os.WriteFile(src, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	info := metainfo.Info{PieceLength: pieceLen}
+	// Private keeps the torrent off the public DHT: its info hash is always the
+	// same, so test runs elsewhere would otherwise turn up as peers.
+	private := true
+	info := metainfo.Info{PieceLength: pieceLen, Private: &private}
 	if err := info.BuildFromFilePath(src); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +68,34 @@ func newTestEngine(t *testing.T, budget int64, mi *metainfo.MetaInfo) (*manager,
 	e := eng.(*engine)
 	<-e.t.GotInfo()
 	return em.(*manager), e
+}
+
+// newTestSeeder starts a loopback-only client seeding mi from dir.
+func newTestSeeder(t *testing.T, dir string, mi *metainfo.MetaInfo) *torrent.Client {
+	t.Helper()
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.DataDir = dir
+	cfg.Seed = true
+	cfg.NoDHT = true
+	cfg.DisableTrackers = true
+	cfg.DisableIPv6 = true
+	cfg.DisableUTP = true
+	cfg.NoDefaultPortForwarding = true
+	cfg.ListenPort = 0
+	cfg.ListenHost = func(string) string { return "127.0.0.1" }
+	seeder, err := torrent.NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { seeder.Close() })
+	st, err := seeder.AddTorrent(mi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.VerifyDataContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return seeder
 }
 
 // TestStreamDownloadPolicyByStorage checks which pieces a stream makes anacrolix
@@ -198,28 +229,7 @@ func TestMemStorageStreamRecoversEvictedPieces(t *testing.T) {
 	dir := t.TempDir()
 	want, mi := newPayloadTorrent(t, dir, pieceLen, numPieces)
 
-	scfg := torrent.NewDefaultClientConfig()
-	scfg.DataDir = dir
-	scfg.Seed = true
-	scfg.NoDHT = true
-	scfg.DisableTrackers = true
-	scfg.DisableIPv6 = true
-	scfg.DisableUTP = true
-	scfg.NoDefaultPortForwarding = true
-	scfg.ListenPort = 0
-	scfg.ListenHost = func(string) string { return "127.0.0.1" }
-	seeder, err := torrent.NewClient(scfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { seeder.Close() })
-	st, err := seeder.AddTorrent(mi)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.VerifyDataContext(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	seeder := newTestSeeder(t, dir, mi)
 
 	m, e := newTestEngine(t, budget, mi)
 	var refetches atomic.Int64
@@ -262,5 +272,75 @@ func TestMemStorageStreamRecoversEvictedPieces(t *testing.T) {
 	}
 	if failed := expvar.Get("pieceHashedNotCorrect").(*expvar.Int).Value() - failedBefore; failed != 0 {
 		t.Fatalf("%d pieces failed their hash while recovering %d evicted reads; want none", failed, refetches.Load())
+	}
+}
+
+// TestMemStorageSeekBackAfterFullPlay plays a file larger than the budget to
+// its end, then seeks back into a part the budget evicted. By then every piece
+// has completed once, so both sides count us as a seeder although most of the
+// file is gone: we must not hang up on the peers for that, and when they do
+// (as libtorrent does), we must dial them again. Either way the seek back
+// waited for data forever.
+func TestMemStorageSeekBackAfterFullPlay(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts two torrent clients")
+	}
+	const (
+		pieceLen  = 256 << 10
+		boundary  = int((headWindowBytes + tailWindowBytes) / pieceLen)
+		numPieces = 2 * boundary
+		budget    = int64(boundary+8) * pieceLen
+		back      = 20 // past the head window, played and evicted by the end
+	)
+	dir := t.TempDir()
+	want, mi := newPayloadTorrent(t, dir, pieceLen, numPieces)
+	for _, tc := range []struct {
+		name         string
+		seederLeaves bool
+	}{
+		{"seeder stays", false},
+		{"seeder hangs up", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seeder := newTestSeeder(t, dir, mi)
+			m, e := newTestEngine(t, budget, mi)
+			e.t.AddClientPeer(seeder)
+
+			r, _, err := e.NewReader(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = r.Close() })
+			timer := time.AfterFunc(60*time.Second, func() { _ = r.Close() }) // a stall fails the read
+			t.Cleanup(func() { timer.Stop() })
+			got, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatalf("play: %v", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatal("played bytes differ from the source")
+			}
+			if !m.mem.allVerifiedOnce(e.t.InfoHash()) {
+				t.Fatal("a piece never completed during the play")
+			}
+			if e.t.Piece(back).Storage().Completion().Complete {
+				t.Fatalf("piece %d is still resident; the seek back would not need a peer", back)
+			}
+			if tc.seederLeaves {
+				st := seeder.Torrents()[0]
+				st.SetMaxEstablishedConns(st.SetMaxEstablishedConns(0)) // drops every connection
+			}
+
+			if _, err := r.Seek(int64(back)*pieceLen, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			got = make([]byte, 4*pieceLen)
+			if _, err := io.ReadFull(r, got); err != nil {
+				t.Fatalf("seek back into an evicted part: %v (%d peers connected)", err, len(e.t.PeerConns()))
+			}
+			if !bytes.Equal(got, want[back*pieceLen:(back+4)*pieceLen]) {
+				t.Fatal("bytes after the seek back differ from the source")
+			}
+		})
 	}
 }
