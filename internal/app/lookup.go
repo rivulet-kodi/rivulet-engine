@@ -214,6 +214,20 @@ func envTonemap(lookup Lookup, key string) string {
 	return ""
 }
 
+// envHWDecode parses RIVULET_HW_DECODE, the comma-separated source video
+// codecs to decode on the GPU for HLS transcodes (see media.HWDecodeCodecs).
+// Unset or empty → nil, which decodes everything in software. Unknown names
+// are skipped with a warning.
+func envHWDecode(lookup Lookup, key string) []string {
+	v, _ := lookup(key)
+	codecs, unknown := media.ParseHWDecodeCodecs(v)
+	if len(unknown) > 0 {
+		logging.For("config").Warn("ignoring unknown hardware decode codecs", "key", key,
+			"codecs", strings.Join(unknown, ","), "valid", strings.Join(media.HWDecodeCodecs, ","))
+	}
+	return codecs
+}
+
 // allowedOrigins parses RIVULET_ALLOWED_ORIGINS (Contract 2 / SEC-1): a
 // comma-separated list of extra origins the HTTP API accepts beyond the
 // built-in Stremio-web/localhost/own-IP allowlist, in addition to the

@@ -96,6 +96,8 @@ type hlsSession struct {
 	isTS            bool                   // source container is MPEG-TS
 	seekIndexed     bool                   // source container's input seek is frame-accurate (see isSeekIndexed)
 	color           videoColor             // probed colour metadata of the first video stream (HDR detection)
+	video           videoFormat            // probed codec and pixel format of the first video stream (hardware decode)
+	hwDecodeOff     atomic.Bool            // hardware decode failed for this source: software from here on
 	segLocks        map[string]*sync.Mutex // keyed by segment filename; guarded by mu
 	segIdx          segIndex               // on-disk segment cache accounting (see segindex.go)
 	lastAccess      atomic.Int64           // unix nanoseconds; updated on each StartHLS/HLSFile call
@@ -198,6 +200,10 @@ type hlsManager struct {
 	// seamless is cfg.SeamlessAudio when ffmpeg has the bitstream filters
 	// for it, else false. Set once in newHLS and read-only thereafter.
 	seamless bool
+	// hwDecode is true when sources whose codec is in cfg.HWDecodeCodecs are
+	// decoded on the GPU (see resolveHWDecode). Set once in newHLS and
+	// read-only thereafter.
+	hwDecode bool
 	// settings is consulted at session-creation time (StartHLS) and on every
 	// transcode-slot acquisition to apply live /settings overrides (issue
 	// #20 "Related"). May be nil (no /settings integration; env defaults
@@ -253,6 +259,9 @@ type hlsManager struct {
 	// transcode is the segment-transcode seam used by preparation jobs and
 	// transcode-ahead workers; nil means transcodeSegment. Only tests set it.
 	transcode func(ctx context.Context, s *hlsSession, n int, kind segKind, audioIdx int, prio segPriority) (string, error)
+	// runFFmpeg is the seam for the ffmpeg runs of transcodeSegment; nil
+	// means running ffmpeg. Only tests set it.
+	runFFmpeg func(ctx context.Context, args []string, stderr io.Writer) error
 	// resumeOnce makes ResumePrepared run once (see prepare.go).
 	resumeOnce atomic.Bool
 }
@@ -420,6 +429,7 @@ func newHLS(selfBase string, cfg HLSConfig, settings SettingsSource) *hlsManager
 		cfg:        cfg,
 		tonemap:    tonemap,
 		seamless:   resolveSeamlessAudio(cfg.SeamlessAudio, bsfHelp),
+		hwDecode:   resolveHWDecode(cfg.HWDecodeCodecs, enc, runtime.GOOS, ffmpegHWDecodeProbes),
 		settings:   settings,
 		sessions:   map[string]*hlsSession{},
 		probeCache: map[string]probeCacheEntry{},
@@ -496,10 +506,11 @@ type probeMediaResult struct {
 	duration        float64
 	audioStreams    []audioStream
 	subtitleStreams []subtitleStream
-	highBitDepth    bool       // true if any video stream is 10/12-bit
-	width           int        // first video stream's width; 0 if unknown/no video stream
-	height          int        // first video stream's height; 0 if unknown/no video stream
-	color           videoColor // first video stream's colour metadata (HDR detection)
+	highBitDepth    bool        // true if any video stream is 10/12-bit
+	width           int         // first video stream's width; 0 if unknown/no video stream
+	height          int         // first video stream's height; 0 if unknown/no video stream
+	color           videoColor  // first video stream's colour metadata (HDR detection)
+	video           videoFormat // first video stream's codec and pixel format; zero for cover art
 	// hasVideo is true when the first video stream (the one -map 0:v:0
 	// selects) is real video rather than attached cover art; videoEnd is
 	// that stream's duration (0 if unknown); isTS is true for MPEG-TS input.
@@ -589,6 +600,7 @@ func parseProbeOutput(out []byte) probeMediaResult {
 	var highBit bool
 	var width, height int
 	var color videoColor
+	var video videoFormat
 	var sawVideo, hasVideo bool
 	var videoEnd float64
 	for _, st := range r.Streams {
@@ -624,6 +636,11 @@ func parseProbeOutput(out []byte) probeMediaResult {
 				hasVideo = st.Disposition.AttachedPic == 0
 				if hasVideo {
 					videoEnd = parseStreamDuration(st.Duration, st.Tags.Duration)
+					video = videoFormat{
+						codec:       st.CodecName,
+						pixFmt:      st.PixFmt,
+						transformed: transformedBySideData(st.SideDataList),
+					}
 				}
 				// Colour metadata (HDR detection) from the first video stream.
 				color = videoColor{
@@ -655,7 +672,7 @@ func parseProbeOutput(out []byte) probeMediaResult {
 	return probeMediaResult{
 		duration: d, audioStreams: audio, subtitleStreams: subs, highBitDepth: highBit,
 		width: width, height: height, hasVideo: hasVideo, videoEnd: videoEnd,
-		isTS: strings.Contains(r.Format.FormatName, "mpegts"), color: color,
+		isTS: strings.Contains(r.Format.FormatName, "mpegts"), color: color, video: video,
 		seekIndexed: isSeekIndexed(r.Format.FormatName),
 	}
 }
@@ -863,6 +880,7 @@ func (m *hlsManager) StartHLSContext(ctx context.Context, id, mediaURL string, o
 			s.isTS = res.isTS
 			s.seekIndexed = res.seekIndexed
 			s.color = res.color
+			s.video = res.video
 		}
 		s.mu.Unlock()
 		if stored && m.tonemap != "" {
@@ -1513,6 +1531,16 @@ func (m *hlsManager) currentConcurrency() int {
 // /settings override, issue #20); libx264 is the automatic fallback on any
 // error. Audio is always software AAC.
 //
+// With hardware decode on (HLSConfig.HWDecodeCodecs, see hwdecode.go) and a
+// source it applies to, one more attempt comes first: hardware decode with
+// the hardware encoder. It has failed if ffmpeg exits non-zero, reports that
+// the GPU failed to decode a frame, or writes a segment whose video is
+// missing, late or short; the attempts above then follow. If the same encoder
+// writes all of the video from software-decoded frames, the decoder was at
+// fault, and the session stays with software decode. A failed encoder, a
+// source that failed meanwhile, a caller that went away or a shutdown says
+// nothing about the decoder, so hardware decode is tried again.
+//
 // Robustness flags applied to all paths:
 //   - Input:  -ss inputSeek (before -i) + -ss outputSeek (after -i) = hybrid seek
 //     -fflags +genpts -analyzeduration 2000000 -probesize 2000000
@@ -1538,8 +1566,9 @@ func (m *hlsManager) currentConcurrency() int {
 // for a failed hardware attempt (the error is returned, nothing is cached),
 // and no retry is started (the first output is served, uncached).
 //
-// High-bit-depth safety: we never add -hwaccel decode flags (SW decode is always
-// used, which is safe across all input formats).  For VAAPI the filter chain
+// High-bit-depth safety: unless hardware decode is on and applies, there are
+// no -hwaccel flags (SW decode is safe across all input formats).  For VAAPI
+// the filter chain
 // "format=nv12,hwupload" handles 10→8 bit downconversion before GPU upload.
 // For other HW encoders, an explicit "format=yuv420p" filter is prepended when
 // s.highBitDepth is true.
@@ -1574,6 +1603,7 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 		audioStart = s.audioStreams[audioIdx].StartTime
 	}
 	color := s.color
+	video := s.video
 	tc := s.tc
 	s.mu.RUnlock()
 	var filename string
@@ -1645,12 +1675,21 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 	// SW fallback, and the optional longer-pre-roll retry), equal to the
 	// worst case before validation existed: one SegmentTimeout for a
 	// software-only encode, two when a hardware attempt precedes the libx264
-	// fallback. The retry only gets whatever time is left; if it runs out,
-	// the first attempt's output is served (see transcodeChecked).
+	// fallback, three when hardware decode is tried before both. The retry
+	// only gets whatever time is left; if it runs out, the first attempt's
+	// output is served (see transcodeChecked).
 	useHW := m.enc.isHW && tc.hwEnabled && kind != segAudioOnly
 	deadline := m.cfg.SegmentTimeout
 	if useHW {
 		deadline *= 2
+	}
+	// Without video frames (past the end of the source's video) the GPU
+	// filters are never set up, and ffmpeg fails where software doesn't.
+	want := segExpectation(kind, hasVideo, videoEnd, hasAudio, start, dur)
+	useHWDecode := useHW && m.hwDecode && want.video && srcWidth > 0 && srcHeight > 0 &&
+		video.hwDecodable(m.cfg.HWDecodeCodecs) && !s.hwDecodeOff.Load()
+	if useHWDecode {
+		deadline += m.cfg.SegmentTimeout
 	}
 	dctx, dcancel := context.WithTimeout(ctx, deadline)
 	defer dcancel()
@@ -1669,33 +1708,103 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 		scaled:       scaled,
 		tc:           tc,
 		tm:           tm,
+		srcW:         srcWidth,
+		srcH:         srcHeight,
 	}
-	// run executes one transcode with the given encoder and input-seek
-	// pre-roll (argv from buildSegmentArgs). enc is either m.enc (hardware
+	// videoFault says what is wrong with the video of the segment at path.
+	videoFault := func(path string) error {
+		wantVideo := want
+		wantVideo.audio = false
+		v, err := inspectSegment(path, wantVideo)
+		if err == nil && v.reason != "" {
+			err = errors.New(v.reason)
+		}
+		return err
+	}
+	ffmpeg := m.runFFmpeg
+	if ffmpeg == nil {
+		ffmpeg = execFFmpeg
+	}
+	// runJob executes one transcode of job with the given encoder and
+	// input-seek pre-roll (argv from buildSegmentArgs), with ffmpeg's stderr
+	// going to stderr.
+	runJob := func(job segmentJob, enc hwEncoder, preRoll float64, out string, stderr io.Writer) error {
+		ctx, cancel := context.WithTimeout(dctx, m.cfg.SegmentTimeout)
+		defer cancel()
+		return ffmpeg(ctx, m.buildSegmentArgs(job, enc, preRoll, out), stderr)
+	}
+	// run is runJob with software decode. enc is either m.enc (hardware
 	// attempt) or the libx264 fallback. It returns the first input-failure
 	// marker seen on ffmpeg's stderr (see inputErrMarkers).
 	run := func(enc hwEncoder, preRoll float64, out string) (string, error) {
-		ctx, cancel := context.WithTimeout(dctx, m.cfg.SegmentTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "ffmpeg", m.buildSegmentArgs(job, enc, preRoll, out)...)
 		var watch stderrWatch
-		cmd.Stderr = &watch
-		err := cmd.Run()
+		err := runJob(job, enc, preRoll, out, &watch)
 		return watch.hit, err
 	}
+	// runHWDecode is run with hardware decode and m.enc. why is non-nil if
+	// that attempt doesn't count, and says why; sourceOK is then false if
+	// the source, and not the decoder, may be the reason.
+	runHWDecode := func(preRoll float64, out string) (hit string, why error, sourceOK bool) {
+		gpuJob := job
+		gpuJob.hwDecode = true
+		began := time.Now()
+		var watch stderrWatch
+		decoder := stderrWatch{markers: hwDecodeErrMarkers}
+		var line firstLine
+		err := runJob(gpuJob, m.enc, preRoll, out, io.MultiWriter(&watch, &decoder, &line))
+		switch {
+		case err != nil:
+			why = line.explain(err)
+		case decoder.hit != "":
+			why = errors.New(decoder.hit)
+		case watch.hit == "": // else the source is cut short for software too
+			if fault := videoFault(out); fault != nil {
+				why = line.explain(fault)
+			}
+		}
+		if why != nil {
+			_, failed := globalRelay.failureSince(inputURL, began)
+			sourceOK = watch.hit == "" && !failed
+		}
+		return watch.hit, why, sourceOK
+	}
 
-	// encode runs one transcode attempt into out: hardware encode first,
-	// falling back to libx264 on any error. If the caller's context is
+	// encode runs one transcode attempt into out: hardware decode first if
+	// it applies, then software decode with hardware encode, falling back to
+	// libx264 on any error. If the caller's context is
 	// already done when the HW attempt fails, propagate the cancellation
 	// directly — do not start a software re-encode for a segment that is no
 	// longer needed.
 	sw := hwEncoder{codec: "libx264"}
 	var hwCanceled bool
 	encode := func(preRoll float64, out string) (string, error) {
+		var decodeErr error // the hardware decoder may be at fault
+		if useHWDecode && !s.hwDecodeOff.Load() {
+			hit, why, sourceOK := runHWDecode(preRoll, out)
+			if why == nil {
+				return hit, nil
+			}
+			_ = os.Remove(out)
+			if ctx.Err() != nil {
+				hwCanceled = true
+				return "", ctx.Err()
+			}
+			if m.closing.Load() {
+				return "", errShuttingDown // don't start another attempt
+			}
+			if sourceOK {
+				decodeErr = why
+			}
+		}
 		if useHW {
 			// VAAPI/NVENC/etc. accelerates h264 video encoding only; audio is always SW.
 			hit, err := run(m.enc, preRoll, out)
 			if err == nil {
+				if decodeErr != nil && hit == "" && !m.closing.Load() && videoFault(out) == nil &&
+					s.hwDecodeOff.CompareAndSwap(false, true) {
+					logging.For("media").Warn("hardware decode failed; software decode for the rest of this session",
+						"session", filepath.Base(s.dir), "segment", filename, "codec", video.codec, "err", decodeErr)
+				}
 				return hit, nil
 			}
 			_ = os.Remove(out)
@@ -1727,7 +1836,6 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 	// The optional retry writes to its own tmp file so the first attempt's
 	// output survives a failed or timed-out retry.
 	began := time.Now()
-	want := segExpectation(kind, hasVideo, videoEnd, hasAudio, start, dur)
 	judge := m.segmentInspector(s, n, filename, sessionDur, want)
 	inspect := func(path string) (segVerdict, error) {
 		v, err := judge(path)
@@ -1773,6 +1881,13 @@ func (m *hlsManager) transcodeSegment(ctx context.Context, s *hlsSession, n int,
 		s.evictSegments(m.segmentCacheBytes(s), filename, now)
 	}
 	return p, err
+}
+
+// execFFmpeg runs ffmpeg with args and its stderr going to stderr.
+func execFFmpeg(ctx context.Context, args []string, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.Stderr = stderr
+	return cmd.Run()
 }
 
 // segmentInspector returns the inspect function transcodeChecked runs on
@@ -1856,6 +1971,8 @@ type segmentJob struct {
 	scaled            bool
 	tc                sessionConfig
 	tm                tonemapPlan // trimStart is set per attempt from preRoll
+	srcW, srcH        int         // probed frame size; only hwDecode uses it
+	hwDecode          bool        // decode on the GPU; only with h264_qsv (see hwdecode.go)
 }
 
 // hybridSeek splits a segment's start into the coarse input seek (-ss
@@ -1901,10 +2018,13 @@ func (m *hlsManager) buildSegmentArgs(j segmentJob, enc hwEncoder, preRoll float
 		"-analyzeduration", "2000000", "-probesize", "2000000")
 
 	// Pre-input device flags (VAAPI: global -vaapi_device must precede -i).
-	// We never add -hwaccel / -hwaccel_device flags: SW decode is always used
-	// (avoids driver compatibility issues with unusual input codecs/formats).
+	// Without hardware decode there are no -hwaccel flags: SW decode avoids
+	// driver compatibility issues with unusual input codecs/formats.
 	if enc.codec == "h264_vaapi" && enc.driDevice != "" {
 		a = append(a, "-vaapi_device", enc.driDevice)
+	}
+	if j.hwDecode {
+		a = append(a, d3d11vaInput...)
 	}
 
 	// Hybrid seek: coarse input seek (keyframe-aligned) before -i, then
@@ -1935,7 +2055,12 @@ func (m *hlsManager) buildSegmentArgs(j segmentJob, enc hwEncoder, preRoll float
 
 	// ── Video encoding (segMuxed and segVideoOnly) ────────────────────────
 	if kind != segAudioOnly {
-		v := videoEncodeArgs(enc.codec, j.highBitDepth, j.outW, j.outH, j.scaled, j.tc, m.cfg, rtm)
+		var v []string
+		if j.hwDecode {
+			v = gpuVideoEncodeArgs(j, m.cfg, outputSeek, rtm)
+		} else {
+			v = videoEncodeArgs(enc.codec, j.highBitDepth, j.outW, j.outH, j.scaled, j.tc, m.cfg, rtm)
+		}
 		if seamless {
 			v = cutVideo(v, outputSeek+dur)
 		}

@@ -172,6 +172,25 @@ type persistedProbe struct {
 	// SeekIndexed selects the input-seek pre-roll (see segPreRollPlan). A
 	// record without it restores with the full margin, as before.
 	SeekIndexed bool `json:"seekIndexed,omitempty"`
+	// Video decides whether the source can be decoded on the GPU. It is
+	// written only while HLSConfig.HWDecodeCodecs is set, because an engine
+	// from before it deletes a session whose session.json has a field it
+	// doesn't know. A record without it is decoded in software.
+	Video *persistedVideo `json:"video,omitempty"`
+}
+
+// persistedVideo mirrors videoFormat.
+type persistedVideo struct {
+	Codec       string `json:"codec,omitempty"`
+	PixFmt      string `json:"pixFmt,omitempty"`
+	Transformed bool   `json:"transformed,omitempty"`
+}
+
+func (p *persistedVideo) toVideoFormat() videoFormat {
+	if p == nil {
+		return videoFormat{}
+	}
+	return videoFormat{codec: p.Codec, pixFmt: p.PixFmt, transformed: p.Transformed}
 }
 
 func configToPersisted(tc sessionConfig) persistedConfig {
@@ -257,11 +276,14 @@ func (m *hlsManager) sessionConfig(c persistedConfig) (sessionConfig, error) {
 // process's output differ from the session's existing segments.
 //
 // Deliberately excluded: the encoder actually used (m.enc: hardware vs
-// libx264, and the VAAPI device) and tc.hwEnabled. The hardware paths don't
+// libx264, and the VAAPI device), tc.hwEnabled and hardware decode
+// (HWDecodeCodecs, whose GPU scaler isn't bit-identical to the software
+// one). The hardware paths don't
 // use byte-identical settings to libx264 (no -keyint_min/-sc_threshold/
 // -profile:v, -qp on VAAPI), but transcodeSegment already falls back from
-// the hardware encoder to libx264 per segment on any error, so a session can
-// contain segments from both today. Including the encoder would throw away
+// the hardware encoder to libx264 per segment on any error, and from
+// hardware to software decode, so a session can contain segments from each
+// today. Including them would throw away
 // hours of pre-transcoded work just because, say, a GPU driver failed to
 // load after a reboot, while ruling out nothing a live session can't hit.
 //
@@ -391,6 +413,9 @@ func (m *hlsManager) persistSession(id string, s *hlsSession) {
 			SeekIndexed:     s.seekIndexed,
 		},
 		TTL: time.Duration(s.ttl.Load()),
+	}
+	if len(m.cfg.HWDecodeCodecs) > 0 && s.video != (videoFormat{}) {
+		rec.Probe.Video = &persistedVideo{Codec: s.video.codec, PixFmt: s.video.pixFmt, Transformed: s.video.transformed}
 	}
 	s.mu.RUnlock()
 	if rec.Probe.Duration <= 0 {
@@ -649,6 +674,7 @@ func (m *hlsManager) loadPersisted() {
 			isTS:            rec.Probe.IsTS,
 			seekIndexed:     rec.Probe.SeekIndexed,
 			color:           rec.Probe.Color.toVideoColor(),
+			video:           rec.Probe.Video.toVideoFormat(),
 			segLocks:        map[string]*sync.Mutex{},
 			playlistData:    map[string]struct{}{},
 			tc:              tc,
