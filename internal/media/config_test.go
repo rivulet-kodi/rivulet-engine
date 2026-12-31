@@ -13,6 +13,7 @@ import (
 	"context"
 	"math"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestHLSConfigNormalizeFillsZeroValues(t *testing.T) {
 	want := DefaultHLSConfig()
 	want.SegmentConcurrency = 4 // resolved from the numCPU param
 	want.ReaperInterval = DefaultReaperInterval(want.SessionTTL)
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("normalize(zero) = %+v, want %+v", got, want)
 	}
 }

@@ -339,19 +339,25 @@ var inputErrMarkers = []string{
 }
 
 // stderrWatch is an io.Writer for ffmpeg's stderr that records the first
-// inputErrMarkers entry it sees without buffering the stream: it keeps only
-// enough trailing bytes to match a marker split across writes.
+// inputErrMarkers entry (or markers entry, if set) it sees without buffering
+// the stream: it keeps only enough trailing bytes to match a marker split
+// across writes.
 type stderrWatch struct {
-	tail []byte
-	hit  string
+	markers []string
+	tail    []byte
+	hit     string
 }
 
 func (w *stderrWatch) Write(p []byte) (int, error) {
 	if w.hit != "" {
 		return len(p), nil
 	}
+	markers := w.markers
+	if markers == nil {
+		markers = inputErrMarkers
+	}
 	buf := append(w.tail, p...)
-	for _, m := range inputErrMarkers {
+	for _, m := range markers {
 		if bytes.Contains(buf, []byte(m)) {
 			w.hit = m
 			w.tail = nil
@@ -359,7 +365,7 @@ func (w *stderrWatch) Write(p []byte) (int, error) {
 		}
 	}
 	keep := 0
-	for _, m := range inputErrMarkers {
+	for _, m := range markers {
 		keep = max(keep, len(m)-1)
 	}
 	if len(buf) > keep {

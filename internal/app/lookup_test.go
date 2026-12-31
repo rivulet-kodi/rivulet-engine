@@ -10,6 +10,7 @@ package app
 
 import (
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
@@ -92,7 +93,7 @@ func TestEnvBitrateUnsetReturnsDefault(t *testing.T) {
 func TestHLSConfigDefaultsWhenNothingSet(t *testing.T) {
 	got := hlsConfig(MapLookup(map[string]string{}))
 	want := media.DefaultHLSConfig()
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("hlsConfig(empty env) = %+v, want DefaultHLSConfig() %+v", got, want)
 	}
 }
@@ -200,6 +201,7 @@ func TestHLSConfigEveryKnobOverridable(t *testing.T) {
 		"RIVULET_TRANSCODE_AUDIO_BITRATE":         "256k",
 		"RIVULET_TRANSCODE_CONCURRENCY":           "2",
 		"RIVULET_HLS_VAAPI_DEVICE":                "/dev/dri/renderD129",
+		"RIVULET_HW_DECODE":                       " HEVC,h264,dnxhd,",
 		"RIVULET_HLS_SEGMENT_TIMEOUT":             "60s",
 		"RIVULET_HLS_SUBTITLE_TIMEOUT":            "45s",
 		"RIVULET_HLS_PROBE_TIMEOUT":               "15s",
@@ -237,6 +239,7 @@ func TestHLSConfigEveryKnobOverridable(t *testing.T) {
 		AudioBitrate:       "256k",
 		SegmentConcurrency: 2,
 		VAAPIDevice:        "/dev/dri/renderD129",
+		HWDecodeCodecs:     []string{"hevc", "h264"},
 		SegmentTimeout:     60 * time.Second,
 		SubtitleTimeout:    45 * time.Second,
 		ProbeTimeout:       15 * time.Second,
@@ -246,7 +249,7 @@ func TestHLSConfigEveryKnobOverridable(t *testing.T) {
 
 		SmallSegmentPercent: 25,
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("hlsConfig(full env) = %+v,\nwant %+v", got, want)
 	}
 }

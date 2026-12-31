@@ -82,7 +82,8 @@ is missing or past the end, and any other transcode failure. When the source
 fails while a segment is transcoded, the segment is answered `502` (for
 example, the origin answered `429`), or `504` when the origin timed out or the
 segment ran past its time limit (`RIVULET_HLS_SEGMENT_TIMEOUT`, doubled when a
-hardware attempt precedes the software fallback). The reason is in the body.
+hardware attempt precedes the software fallback, tripled with
+[hardware decode](#hardware-decode)). The reason is in the body.
 Before answering, the server makes its own transcode attempts: a software
 fallback after a failed hardware attempt, and at most one retry with a longer
 input seek. A client should back off before it requests the segment again.
@@ -330,6 +331,40 @@ those reads itself:
 An answer from memory is sniffed at its own offset, as an upstream response
 would be, and every upstream request, continuations included, goes through
 the same client as without the cache.
+
+## Hardware decode
+
+By default `ffmpeg` decodes and scales in software, and only the encode runs on
+the GPU. For 4K sources the decode is then most of the work.
+`RIVULET_HW_DECODE=h264,hevc` moves decoding, scaling and the 10-to-8-bit
+conversion to the GPU for sources in the listed codecs. So far it does so on
+Windows with the `h264_qsv` encoder only: D3D11VA decodes, and the frames go to
+Quick Sync without a copy. Elsewhere the engine logs a warning and decodes in
+software.
+
+- **Codecs.** The names are ffprobe's: `h264`, `hevc`, `av1`, `vp9`,
+  `mpeg2video`, `vc1`, `wmv3`. List those your GPU decodes well.
+- **Sources left to software.** Anything but 4:2:0 with 8 or 10 bits, full-range
+  `yuvj420p`, and sources whose container rotates, flips or crops the picture.
+  `ffmpeg` leaves such changes out for GPU frames. A crop written in the
+  bitstream itself is noticed and decoded in software; a rotation written there
+  (a display orientation SEI message, which is rare) isn't, and the picture
+  isn't turned.
+- **Fallback.** A segment whose hardware decode fails is transcoded as without
+  the option. If software decode with the same encoder then works, the session
+  stays with it, and one warning names the codec and `ffmpeg`'s first error line.
+  A failing source doesn't count, and a new session tries again.
+- **Tone mapping** (`RIVULET_TRANSCODE_TONEMAP`) stays on the CPU, but gets its
+  frames decoded and scaled. It is then often what limits the speed.
+- **The picture** isn't bit-identical to software scaling. Sessions kept with
+  `RIVULET_HLS_PERSIST` stay valid when the option changes, so they can hold
+  segments of both. A session kept from a run without the option stays with
+  software decode. One kept from a run with it is discarded by an engine from
+  before the option existed.
+
+The engine tries the GPU filters once at startup, only when the option is set.
+`RIVULET_HWACCEL=0` and the `transcodeHardwareAccel` `/settings` value turn
+hardware decode off together with hardware encoding.
 
 ## Seamless audio
 

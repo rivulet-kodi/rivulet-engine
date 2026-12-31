@@ -791,6 +791,8 @@ func hlsConfig(lookup Lookup) media.HLSConfig {
 		// 0 (unset) resolves to runtime.NumCPU() inside newHLS/HLSConfig.normalize.
 		SegmentConcurrency: envInt(lookup, "RIVULET_TRANSCODE_CONCURRENCY", 0),
 		VAAPIDevice:        getenv(lookup, "RIVULET_HLS_VAAPI_DEVICE", d.VAAPIDevice),
+		// Source codecs decoded on the GPU; unset decodes in software.
+		HWDecodeCodecs: envHWDecode(lookup, "RIVULET_HW_DECODE"),
 
 		SegmentTimeout:  envDuration(lookup, "RIVULET_HLS_SEGMENT_TIMEOUT", d.SegmentTimeout),
 		SubtitleTimeout: envDuration(lookup, "RIVULET_HLS_SUBTITLE_TIMEOUT", d.SubtitleTimeout),

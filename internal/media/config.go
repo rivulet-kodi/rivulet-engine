@@ -108,6 +108,12 @@ type HLSConfig struct {
 	// --- concurrency / hardware ---
 	SegmentConcurrency int    // concurrent ffmpeg segment jobs; 0 resolves to runtime.NumCPU() (RIVULET_TRANSCODE_CONCURRENCY)
 	VAAPIDevice        string // renderD* device path (RIVULET_HLS_VAAPI_DEVICE)
+	// HWDecodeCodecs are the source video codecs (ffprobe codec_name, one of
+	// the package's HWDecodeCodecs) to decode on the GPU, where there is a
+	// path for it: today D3D11VA with h264_qsv, on Windows. A source it
+	// can't decode falls back to software. Empty, the default, decodes
+	// everything in software (RIVULET_HW_DECODE). See hwdecode.go.
+	HWDecodeCodecs []string
 
 	// --- segment cache ---
 	// SegmentCacheBytes caps the transcoded-segment bytes kept on disk per
@@ -396,6 +402,7 @@ func (c HLSConfig) normalize(numCPU int) HLSConfig {
 	if c.Tonemap != "" && !IsTonemapAlgorithm(c.Tonemap) {
 		c.Tonemap = "" // unknown algorithm from a library caller: stay off
 	}
+	c.HWDecodeCodecs, _ = ParseHWDecodeCodecs(strings.Join(c.HWDecodeCodecs, ","))
 	// MaxWidth/MaxHeight/WorkDir/Persist: 0/""/false is a meaningful value
 	// (no downscale / OS-default temp dir / no persistence), not "unset" —
 	// left as provided.
@@ -926,11 +933,11 @@ func deriveBandwidthCodecs(sc sessionConfig, audioBps int64, outW, outH int, dow
 //   - h264_vaapi already builds a hw frame (format=nv12,hwupload in the
 //     caller); scale_vaapi operates on that hw frame and must come after it.
 //   - every other backend (libx264, h264_nvenc, h264_qsv,
-//     h264_videotoolbox, h264_v4l2m2m) in this codebase decodes and filters
-//     entirely in system memory (no -hwaccel/hwupload is ever added — see
-//     transcodeSegment's high-bit-depth-safety note), so a plain CPU "scale"
-//     filter matches their existing chain style; scale_cuda/scale_npp would
-//     need a CUDA/NPP hw-frames context this codebase never establishes.
+//     h264_videotoolbox, h264_v4l2m2m) gets frames decoded and filtered
+//     entirely in system memory here, so a plain CPU "scale" filter matches
+//     their existing chain style; scale_cuda/scale_npp would need a CUDA/NPP
+//     hw-frames context this codebase never establishes. Frames decoded on
+//     the GPU go through gpuVideoFilter instead.
 //
 // tm (zero value = off) switches to the software HDR→SDR tone-mapping chain
 // (see tonemapChain), which also performs the downscale in its first zscale
