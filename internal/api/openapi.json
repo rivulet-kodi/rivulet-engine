@@ -3922,7 +3922,7 @@
         "tags": [
           "HLS"
         ],
-        "description": "Same result shape as `/probe`, but the URL comes from `mediaURL` and failures are `text/plain` 500 with the error message. Any extra path after `probe` is ignored; any HTTP method except DELETE reaches this handler.",
+        "description": "Same result shape as `/probe`, but the URL comes from `mediaURL` and failures (400 or 500, as there) are `text/plain` with the error message. Any extra path after `probe` is ignored; any HTTP method except DELETE reaches this handler.",
         "parameters": [
           {
             "name": "mediaURL",
@@ -5974,7 +5974,7 @@
         "tags": [
           "Media"
         ],
-        "description": "Runs ffprobe (cached 5 min on success / 30 s on error) and reshapes the output. A scheme-less value is treated as a path on this server's own origin. Only http(s) URLs on public hosts (or this server's own media routes / RIVULET_*_PRIVATE_ALLOW hosts) are accepted. Every failure (invalid or blocked URL, ffprobe error, timeout) is a 500 whose JSON body is the literal `null`.",
+        "description": "Runs ffprobe (cached 5 min on success / 30 s on error) and reshapes the output. A scheme-less value is treated as a path on this server's own origin. Only http(s) URLs on public hosts (or this server's own media routes / RIVULET_*_PRIVATE_ALLOW hosts) are accepted. A missing, malformed or refused URL is a 400 and any other failure (ffprobe error, timeout) a 500, both with a JSON body `{\"error\":…}`.",
         "parameters": [
           {
             "name": "url",
@@ -12568,7 +12568,8 @@
         "required": [
           "format",
           "duration",
-          "streams"
+          "streams",
+          "chapters"
         ],
         "properties": {
           "format": {
@@ -12592,6 +12593,37 @@
             "items": {
               "$ref": "#/components/schemas/ProbeStream"
             }
+          },
+          "chapters": {
+            "type": "array",
+            "maxItems": 500,
+            "description": "The file's chapters, in file order; empty when it has none",
+            "items": {
+              "$ref": "#/components/schemas/ProbeChapter"
+            }
+          }
+        }
+      },
+      "ProbeChapter": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "title"
+        ],
+        "properties": {
+          "start": {
+            "type": "number",
+            "description": "Seconds"
+          },
+          "end": {
+            "type": "number",
+            "description": "Seconds"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Title from the file, uninterpreted and cut to 200 characters; empty when the chapter has none"
           }
         }
       },

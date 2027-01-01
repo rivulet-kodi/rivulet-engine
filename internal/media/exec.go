@@ -15,8 +15,9 @@ import (
 // ffprobeOutputLimit is the maximum ffprobe stdout this process will buffer
 // before treating a still-growing process as hostile and killing it. ffprobe
 // JSON output for even a pathological multi-thousand-stream file is a few
-// hundred KB; 8 MiB is a generous ceiling that still forecloses an
-// unbounded-memory DoS from a crafted or malicious input (MED-1).
+// hundred KB, and chapters reach the limit only by the tens of thousands;
+// 8 MiB is a generous ceiling that still forecloses an unbounded-memory DoS
+// from a crafted or malicious input (MED-1).
 const ffprobeOutputLimit = 8 << 20 // 8 MiB
 
 // errOutputTooLarge is returned by runCapped when a subprocess's stdout
