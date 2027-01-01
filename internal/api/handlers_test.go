@@ -163,7 +163,7 @@ func TestHandlerProbe_Returns200(t *testing.T) {
 	}
 	m := decodeJSON(t, rec.Body.Bytes())
 	// reshapeProbeResult always returns these keys
-	for _, k := range []string{"format", "duration", "streams"} {
+	for _, k := range []string{"format", "duration", "streams", "chapters"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("probe response missing key %q; got %v", k, m)
 		}

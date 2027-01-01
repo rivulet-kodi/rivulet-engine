@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -837,6 +838,86 @@ func TestReshapeProbeResult(t *testing.T) {
 			t.Errorf("stream[1].bitrate = %v; want 128000", a["bitrate"])
 		}
 	})
+}
+
+func TestReshapeProbeResultChapters(t *testing.T) {
+	chapter := func(start, end string, tags map[string]any) map[string]any {
+		c := map[string]any{"id": 1, "time_base": "1/1000", "start_time": start, "end_time": end}
+		if tags != nil {
+			c["tags"] = tags
+		}
+		return c
+	}
+	title := func(s string) map[string]any { return map[string]any{"title": s} }
+	// The caps are spelled out here because openapi.json states them too.
+	many := make([]any, 501)
+	for i := range many {
+		many[i] = chapter(strconv.Itoa(i), strconv.Itoa(i+1), nil)
+	}
+	manyWant := make([]any, 500)
+	for i := range manyWant {
+		manyWant[i] = map[string]any{"start": float64(i), "end": float64(i + 1), "title": ""}
+	}
+
+	tests := []struct {
+		name string
+		raw  map[string]any // nil stands for an empty probe result
+		want []any
+	}{
+		{"nil probe result", nil, []any{}},
+		{"chapters missing", map[string]any{}, []any{}},
+		{"chapters null", map[string]any{"chapters": nil}, []any{}},
+		{"no chapters", map[string]any{"chapters": []any{}}, []any{}},
+		{"titled", map[string]any{"chapters": []any{
+			chapter("0.000000", "20.500000", title("Intro")),
+			chapter("20.500000", "100.000000", title("Part A")),
+		}}, []any{
+			map[string]any{"start": 0.0, "end": 20.5, "title": "Intro"},
+			map[string]any{"start": 20.5, "end": 100.0, "title": "Part A"},
+		}},
+		{"untitled", map[string]any{"chapters": []any{
+			chapter("0.000000", "1.000000", nil),
+			chapter("1.000000", "2.000000", map[string]any{"language": "eng"}),
+		}}, []any{
+			map[string]any{"start": 0.0, "end": 1.0, "title": ""},
+			map[string]any{"start": 1.0, "end": 2.0, "title": ""},
+		}},
+		{"unusable entries skipped", map[string]any{"chapters": []any{
+			"not an object",
+			map[string]any{"end_time": "1.0"},
+			chapter("0.0", "inf", nil),
+			chapter("nan", "1.0", nil),
+			chapter("3.0", "4.0", title("kept")),
+		}}, []any{
+			map[string]any{"start": 3.0, "end": 4.0, "title": "kept"},
+		}},
+		{"chapter cap", map[string]any{"chapters": many}, manyWant},
+		{"title cap counts characters", map[string]any{"chapters": []any{
+			chapter("0", "1", title(strings.Repeat("é", 200))),
+			chapter("1", "2", title(strings.Repeat("é", 200)+"x")),
+			chapter("2", "3", title("a"+strings.Repeat("語", 200))),
+		}}, []any{
+			map[string]any{"start": 0.0, "end": 1.0, "title": strings.Repeat("é", 200)},
+			map[string]any{"start": 1.0, "end": 2.0, "title": strings.Repeat("é", 200)},
+			map[string]any{"start": 2.0, "end": 3.0, "title": "a" + strings.Repeat("語", 199)},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Compared as JSON, so that null and [] differ.
+			got, err := json.Marshal(reshapeProbeResult(tt.raw)["chapters"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := json.Marshal(tt.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("chapters = %s; want %s", got, want)
+			}
+		})
+	}
 }
 
 // ─── parseRational ───────────────────────────────────────────────────────────

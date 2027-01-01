@@ -772,6 +772,9 @@ func TestProbeRoutesRemoteURLThroughRelay(t *testing.T) {
 	if !strings.Contains(argv, "-protocol_whitelist http,tcp") {
 		t.Errorf("ffprobe argv = %q, want the narrow \"-protocol_whitelist http,tcp\" for a relayed input", argv)
 	}
+	if !strings.Contains(argv, "-show_chapters") {
+		t.Errorf("ffprobe argv = %q, want -show_chapters", argv)
+	}
 }
 
 // TestProbeCapsFfprobeOutput is the regression test for MED-1: ffprobe

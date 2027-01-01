@@ -367,6 +367,7 @@ func (p *prober) runProbeFFprobe(parent context.Context, streamURL string) (inte
 			"-protocol_whitelist", protoWL,
 			"-show_format",
 			"-show_streams",
+			"-show_chapters",
 			inputURL,
 		), ffprobeOutputLimit) // MED-1: bound ffprobe stdout
 	}

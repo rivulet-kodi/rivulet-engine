@@ -1655,12 +1655,20 @@ func parseRational(s string) float64 {
 	return num / den
 }
 
+// Chapters come from the file, so their number and the length of their titles
+// are capped in probe responses.
+const (
+	maxProbeChapters     = 500
+	maxProbeChapterTitle = 200 // characters
+)
+
 // reshapeProbeResult converts the raw ffprobe JSON map returned by Probe() into
 // the enriched format the reference server returns.  The result includes:
 //   - top-level duration (format.duration as float64)
 //   - format.name (format_name)
 //   - per-stream: index, track, codec, channels, width, height, fps, bitrate,
 //     lang, default, profile — all sourced from the corresponding ffprobe fields.
+//   - chapters: start and end in seconds, title; [] when the file has none.
 //
 // All new fields are ADDITIVE: existing callers (canPlayStream) still see
 // track/codec/channels on every stream entry.
@@ -1669,6 +1677,7 @@ func reshapeProbeResult(raw map[string]interface{}) map[string]any {
 		"format":   map[string]any{"name": ""},
 		"duration": float64(0),
 		"streams":  []any{},
+		"chapters": []any{},
 	}
 	if raw == nil {
 		return out
@@ -1735,12 +1744,67 @@ func reshapeProbeResult(raw map[string]interface{}) map[string]any {
 		}
 		out["streams"] = streams
 	}
+	if cs, ok := raw["chapters"].([]interface{}); ok {
+		out["chapters"] = reshapeProbeChapters(cs)
+	}
 	return out
+}
+
+// reshapeProbeChapters converts ffprobe's -show_chapters entries to
+// {start, end, title}. Titles are passed on uninterpreted; an untitled chapter
+// (ffprobe then leaves out "title", or "tags" altogether) gets "". Entries
+// without usable times are skipped.
+func reshapeProbeChapters(raw []interface{}) []any {
+	chapters := make([]any, 0, min(len(raw), maxProbeChapters))
+	for _, cv := range raw {
+		if len(chapters) == maxProbeChapters {
+			break
+		}
+		cm, ok := cv.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		start, okStart := chapterSeconds(cm["start_time"])
+		end, okEnd := chapterSeconds(cm["end_time"])
+		if !okStart || !okEnd {
+			continue
+		}
+		var title string
+		if tags, ok := cm["tags"].(map[string]interface{}); ok {
+			title, _ = tags["title"].(string)
+		}
+		chapters = append(chapters, map[string]any{
+			"start": start,
+			"end":   end,
+			"title": truncateChars(title, maxProbeChapterTitle),
+		})
+	}
+	return chapters
+}
+
+// chapterSeconds parses a chapter time, a decimal string in ffprobe JSON. It
+// refuses NaN and infinities, which encoding/json can't write.
+func chapterSeconds(v interface{}) (float64, bool) {
+	s, _ := v.(string)
+	f, err := strconv.ParseFloat(s, 64)
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+// truncateChars cuts s to at most n characters, never inside one.
+func truncateChars(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 // handleProbe answers /probe?url=… by reshaping the raw ffprobe output into the
 // enriched reference format (index/track/codec/channels/width/height/fps/
-// bitrate/lang/default/profile per stream, plus top-level duration).
+// bitrate/lang/default/profile per stream, plus top-level duration and
+// chapters).
 func (s *server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	res, err := s.prober.Probe(r.URL.Query().Get("url"))
 	if err != nil {
@@ -1754,7 +1818,7 @@ func (s *server) handleProbe(w http.ResponseWriter, r *http.Request) {
 // handleHLSProbe answers /hlsv2/probe?mediaURL=… in the shape stremio-video's
 // canPlayStream expects.  The response includes all enriched fields from the
 // reference: index/track/codec/channels/width/height/fps/bitrate/lang/default/
-// profile per stream, plus top-level duration and format.name.
+// profile per stream, plus top-level duration, chapters and format.name.
 func (s *server) handleHLSProbe(w http.ResponseWriter, r *http.Request) {
 	res, err := s.prober.Probe(r.URL.Query().Get("mediaURL"))
 	if err != nil {
